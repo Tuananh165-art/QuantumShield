@@ -1,0 +1,7 @@
+./alloydb_admin_client.go
+./alloydbcsql_admin_client.go
+./auxiliary.go
+./auxiliary_go123.go
+./doc.go
+./helpers.go
+./version.go

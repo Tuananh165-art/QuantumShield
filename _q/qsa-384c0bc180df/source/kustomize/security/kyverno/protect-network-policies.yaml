@@ -1,0 +1,30 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: protect-network-policies
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [networking.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [networkpolicies]
+  matchConditions:
+    - name: boutique-network-policies
+      expression: (object != null && object.metadata.namespace == 'boutique') || (oldObject != null && oldObject.metadata.namespace == 'boutique')
+  validations:
+    - expression: request.userInfo.username == 'system:serviceaccount:argocd:argocd-application-controller'
+      message: Only the GitOps controller may manage Boutique NetworkPolicies.
+    - expression: >-
+        request.operation == 'DELETE' ? oldObject.metadata.name != 'default-deny' :
+        (object.metadata.name == 'default-deny' ?
+        (size(object.spec.podSelector.?matchLabels.orValue({})) == 0 &&
+        size(object.spec.podSelector.?matchExpressions.orValue([])) == 0 &&
+        'Ingress' in object.spec.policyTypes && 'Egress' in object.spec.policyTypes &&
+        size(object.spec.?ingress.orValue([])) == 0 && size(object.spec.?egress.orValue([])) == 0) :
+        object.spec.podSelector.?matchLabels[?'quantumshield.io/network-state'].orValue('') == 'active')
+      message: Preserve default-deny and restrict every additional policy to active Pods.

@@ -1,10 +1,14 @@
-<!-- <p align="center">
+﻿<!-- <p align="center">
 <img src="/src/frontend/static/icons/Hipster_HeroLogoMaroon.svg" width="300" alt="Online Boutique" />
 </p> -->
 ![Continuous Integration](https://github.com/GoogleCloudPlatform/microservices-demo/workflows/Continuous%20Integration%20-%20Main/Release/badge.svg)
 
 **Online Boutique** is a cloud-first microservices demo application.  The application is a
 web-based e-commerce app where users can browse items, add them to the cart, and purchase them.
+
+## QuantumShield deployment paths
+
+QuantumShield extends this application with local CNI-enforced isolation, a separate AI security service, and an AWS/EKS infrastructure option. For the QuantumShield demo, start with the [local On-Prem setup guide](/docs/guides/02-onprem-setup-guide.md); it builds Boutique images from this repository and requires the dedicated kind/Cilium cluster. The [architecture, PQC, AI Agent, DevSecOps and AWS runbook](/docs/guides/07-quantumshield-architecture-and-aws-runbook.md) explains what is implemented, what is runtime-proven and the remaining AWS/PQC gates. For AWS operator commands, use the [Terraform deployment guide](/docs/guides/03-aws-terraform-deploy-guide.md) and [manual handover checklist](/docs/guides/06-manual-handover-and-deploy-checklist.md). Local CNI packet acceptance has passed; AWS Terraform, ECR publish, Argo sync and cloud runtime acceptance remain unperformed. Do not use the upstream GKE quickstart below for a QuantumShield deployment.
 
 Google uses this application to demonstrate how developers can modernize enterprise applications using Google Cloud products, including: [Google Kubernetes Engine (GKE)](https://cloud.google.com/kubernetes-engine), [Cloud Service Mesh (CSM)](https://cloud.google.com/service-mesh), [gRPC](https://grpc.io/), [Cloud Operations](https://cloud.google.com/products/operations), [Spanner](https://cloud.google.com/spanner), [Memorystore](https://cloud.google.com/memorystore), [AlloyDB](https://cloud.google.com/alloydb), and [Gemini](https://ai.google.dev/). This application works on any Kubernetes cluster.
 
@@ -42,7 +46,7 @@ Find **Protocol Buffers Descriptions** at the [`./protos` directory](/protos).
 | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | [![Screenshot of store homepage](/docs/img/online-boutique-frontend-1.png)](/docs/img/online-boutique-frontend-1.png) | [![Screenshot of checkout screen](/docs/img/online-boutique-frontend-2.png)](/docs/img/online-boutique-frontend-2.png) |
 
-## Quickstart (GKE)
+## Upstream Quickstart (GKE; not for QuantumShield)
 
 1. Ensure you have the following requirements:
    - [Google Cloud project](https://cloud.google.com/resource-manager/docs/creating-managing-projects#creating_a_project).
@@ -168,3 +172,100 @@ Find **Protocol Buffers Descriptions** at the [`./protos` directory](/protos).
 - [Google Cloud Next'18 London – Keynote](https://youtu.be/nIq2pkNcfEI?t=3071)
   showing Stackdriver Incident Response Management
 - [Microservices demo showcasing Go Micro](https://github.com/go-micro/demo)
+
+
+---
+
+
+# QuantumShield
+
+Đề án phòng thủ microservices kháng lượng tử và tự động hóa DevSecOps cho Hackathon An ninh mạng Bảng A. Ứng dụng tham chiếu là Online Boutique của GoogleCloudPlatform. Giữ giấy phép và ghi công upstream.
+
+## Bài toán
+
+1. Thu thập dữ liệu mã hóa trước khi máy tính lượng tử đủ mạnh.
+2. Thiếu SBOM, CBOM và xác minh nguồn gốc image.
+3. Cấu hình Kubernetes có thể vượt qua CI/CD.
+4. Cảnh báo rời rạc làm chậm điều tra và ứng cứu.
+5. Pod ngắn hạn làm mất bằng chứng, còn log gửi LLM có thể chứa PII/chỉ dẫn không đáng tin.
+
+## Vòng phòng thủ
+
+```mermaid
+flowchart LR
+ A[Kiểm tra mã] --> B[Ký artifact và admission]
+ B --> C[PQC và danh tính workload]
+ C --> D[Phát hiện runtime]
+ D --> E[Thu thập và xác minh DFIR]
+ E --> F[Phân tích, duyệt, cô lập]
+ F --> A
+```
+
+## Kiến trúc
+
+Dùng `kustomize/base` với overlay `onprem` trên kind Kubernetes 1.35.0 và Cilium 1.20.5 để probe NetworkPolicy bằng packet thật; AWS overlay và GitOps hiện là handover scaffold. Local chỉ tắt adservice và loadgenerator, giữ recommendation service. Vertical slice mặc định dùng WORM adapter giả lập trong bộ nhớ; overlay opt-in `kustomize/overlays/onprem-minio` cấu hình MinIO Object Lock qua HTTPS nội bộ, còn AWS dùng S3 Object Lock/IRSA. Cả hai đường WORM thật chưa được nghiệm thu với storage server/tài khoản thật. Mục tiêu RAM 4.2–4.5 GB cần đo gồm control plane, mesh, agent và lưu trữ. Mã Terraform có hai lớp EKS/persistent, nhưng chưa chạy `apply`. Chủ dự án tự triển khai sau bàn giao.
+
+Bốn service Go giữ minimum version của go.mod. Đồng bộ builder/toolchain và pin image non-root theo digest. NGINX OpenSSL `3.5+` `:8443` là endpoint PQC strict; hostname Cloudflare giữ tương thích. Falco có canary vô hại để smoke-test và rule theo dõi việc đọc marker honey-secret chỉ-đọc trong `paymentservice`. Replay đánh dấu `source=synthetic_replay`. Agent và năm MCP server chạy tách deployment; LangGraph dùng SQLite checkpoint trên PVC. Chỉ ghi `ISOLATED_VERIFIED` sau probe packet CNI thành công; bước đó chưa nghiệm thu.
+
+CI sinh signer CBOM và `system-cbom.json`. Quantum Readiness phân bổ 80% cho Cloudflare, NGINX và Ambient HBONE; 20% cho bốn Go service và ML-DSA signer. Static config không nhận verified credit, và runtime score giữ 0 cho tới khi có probe/receipt thật gắn đúng hop. Dashboard chỉ báo cáo CBOM; nó không phải admission hay containment gate.
+
+EKS Standard `$0.10/giờ` cộng một public IPv4 mỗi node `$0.005/giờ`: 2 node `$0.110/giờ`, 3 node `$0.115/giờ`, lần lượt `$2.20`/`$2.30` cho 20 giờ. Chưa gồm Spot, gp3, WORM, request, log, truyền tải, thuế. Không chốt tổng khi chưa tính giá hiện hành.
+
+## Tài liệu
+
+### Cây thư mục triển khai
+
+```text
+.
+├── .github/workflows/         # PR-safe CI, 8-stage pipeline, PQC và CNI jobs
+├── argocd/                    # App-of-Apps, apps và bootstrap policy
+├── docs/
+│   ├── guides/                # Setup, vận hành, AWS và demo
+│   ├── specs/                 # ADR, architecture, security và interface contracts
+│   └── releasing/
+├── helm-chart/                # Online Boutique Helm chart
+├── kustomize/
+│   ├── base/                  # Workload Boutique và payment honey marker
+│   ├── components/            # PQC NGINX, Ambient, MinIO và Boutique options
+│   ├── overlays/              # On-prem, AWS, security-ops và opt-in profiles
+│   └── security/              # NetworkPolicy, Kyverno, Falco và monitoring
+├── scripts/                   # Local image build, guarded kind bootstrap, probes, validation, AWS handover
+├── security/                  # Semgrep, Nuclei, Falco và contract checks
+├── src/                       # 11 service Boutique và ai-agent-orchestrator riêng
+├── terraform/aws/
+│   ├── 01-persistent/         # VPC, KMS, S3 Object Lock và OIDC foundation
+│   └── 02-ephemeral-eks/      # EKS, Spot workers, add-ons và IRSA
+├── PLAN.md                    # Sáu phase và acceptance gates
+└── TASKS.md                   # WBS, progress ledger và validation boundaries
+```
+
+### Đặc tả
+
+- [ADR-001–008](docs/specs/00-architecture-decision-records.md)
+- [Kiến trúc và threat model](docs/specs/01-system-architecture-and-threat-model.md)
+- [PQC, khóa và CBOM](docs/specs/02-pqc-cryptography-and-cbom-spec.md)
+- [AWS, Terraform, FinOps và GitOps](docs/specs/03-aws-finops-terraform-and-gitops-spec.md)
+- [Pipeline DevSecOps, admission và runtime](docs/specs/04-devsecops-8-stage-pipeline-and-policy-spec.md)
+- [AI Agent, MCP và DFIR](docs/specs/05-ai-agent-mcp-and-dfir-spec.md)
+- [Kiểm thử, xác minh và demo](docs/specs/06-testing-verification-and-demo-spec.md)
+- [Giám sát AI Agent](docs/specs/06-ai-agent-observability.md)
+- [Data và interface contracts](docs/specs/07-data-and-interface-contracts.md)
+
+### Hướng dẫn
+
+- [Credential và API key](docs/guides/01-credentials-and-api-keys.md)
+- [On-Prem setup](docs/guides/02-onprem-setup-guide.md)
+- [Terraform/AWS deploy handover](docs/guides/03-aws-terraform-deploy-guide.md)
+- [FinOps start/stop playbook](docs/guides/04-finops-start-stop-playbook.md)
+- [Hackathon demo và QA](docs/guides/05-hackathon-demo-and-qa-script.md)
+- [Manual handover checklist](docs/guides/06-manual-handover-and-deploy-checklist.md)
+- [QuantumShield architecture, PQC, AI Agent, DevSecOps và AWS runbook](docs/guides/07-quantumshield-architecture-and-aws-runbook.md)
+- [Local acceptance checkpoint — 2026-12-13](docs/acceptance/2026-12-13-local-acceptance-checkpoint.md)
+
+[Kế hoạch triển khai](PLAN.md) · [WBS và trạng thái công việc](TASKS.md) · [`.gitignore`](.gitignore)
+
+Overlay on-prem mặc định giữ frontend private. MinIO Object Lock là opt-in tại `kustomize/overlays/onprem-minio`; operator phải cung cấp endpoint, TLS CA, credentials và bucket retention đã cấu hình. Connector Cloudflare hậu lượng tử là opt-in tại `kustomize/overlays/onprem-cloudflare`; AWS có đường riêng `kustomize/overlays/aws-cloudflare` với ECR mirror và worker egress UDP/7844 bật riêng qua Terraform. Cả hai cần tunnel token, Access policy và allowlist IP được đồng bộ theo tài liệu Cloudflare.
+
+## Ranh giới
+
+Cấm `terraform apply`, `destroy`, `import`, AWS mutation, cloud apply và `git push` tự động. Tắt workflow GKE upstream trước CI fork. Ghi bằng chứng local, replay, mock hoặc manual. Kiểm tra tĩnh dùng `PASS/FAIL/SKIP/BLOCKED`; runtime dùng `EVIDENCE_VERIFIED/APPLIED_UNVERIFIED/ISOLATED_VERIFIED`.

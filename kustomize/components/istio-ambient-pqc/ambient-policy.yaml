@@ -1,0 +1,21 @@
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: qshield-pqc-edge-strict-mtls
+  namespace: pqc-edge
+spec:
+  mtls: {mode: STRICT}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: qshield-pqc-edge-from-orchestrator
+  namespace: pqc-edge
+spec:
+  selector:
+    matchLabels: {app: qshield-pqc-nginx}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: [cluster.local/ns/security-ops/sa/ai-agent-orchestrator]

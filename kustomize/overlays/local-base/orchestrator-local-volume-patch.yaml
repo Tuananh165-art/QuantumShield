@@ -1,0 +1,14 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-agent-orchestrator
+  namespace: security-ops
+spec:
+  template:
+    spec:
+      securityContext:
+        fsGroup: null
+      volumes:
+        - name: approval-key
+          secret:
+            defaultMode: 0444

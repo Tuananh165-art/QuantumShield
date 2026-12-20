@@ -1,0 +1,158 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: qshield-cni-smoke
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: target
+  namespace: qshield-cni-smoke
+  labels: {app: paymentservice, quantumshield.io/network-state: quarantined}
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Always
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+  - name: server
+    image: busybox:1.38.0@sha256:dc2d74b28e4cf8984fa52af1f39bc7c3d9c73760b41a74d629f5d11b1ab28616
+    command: [/bin/sh, -c, 'while true; do nc -l -p 15005 || sleep 1; done']
+    ports: [{name: probe, containerPort: 15005, protocol: TCP}]
+    readinessProbe:
+      exec: {command: [/bin/sh, -c, 'nc -z -w 1 127.0.0.1 15005']}
+      periodSeconds: 1
+      timeoutSeconds: 1
+      failureThreshold: 30
+    resources:
+      requests: {cpu: 10m, memory: 8Mi}
+      limits: {cpu: 100m, memory: 32Mi}
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sibling
+  namespace: qshield-cni-smoke
+  labels: {app: paymentservice, quantumshield.io/network-state: active}
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Always
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+  - name: server
+    image: busybox:1.38.0@sha256:dc2d74b28e4cf8984fa52af1f39bc7c3d9c73760b41a74d629f5d11b1ab28616
+    command: [/bin/sh, -c, 'while true; do nc -l -p 15005 || sleep 1; done']
+    ports: [{name: probe, containerPort: 15005, protocol: TCP}]
+    readinessProbe:
+      exec: {command: [/bin/sh, -c, 'nc -z -w 1 127.0.0.1 15005']}
+      periodSeconds: 1
+      timeoutSeconds: 1
+      failureThreshold: 30
+    resources:
+      requests: {cpu: 10m, memory: 8Mi}
+      limits: {cpu: 100m, memory: 32Mi}
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: source
+  namespace: qshield-cni-smoke
+  labels: {app: qshield-packet-probe, quantumshield.io/network-state: active}
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Always
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+  - name: probe
+    image: busybox:1.38.0@sha256:dc2d74b28e4cf8984fa52af1f39bc7c3d9c73760b41a74d629f5d11b1ab28616
+    command: [/bin/sh, -c, 'while true; do nc -l -p 15005 || sleep 1; done']
+    ports: [{name: probe, containerPort: 15005, protocol: TCP}]
+    readinessProbe:
+      exec: {command: [/bin/sh, -c, 'nc -z -w 1 127.0.0.1 15005']}
+      periodSeconds: 1
+      timeoutSeconds: 1
+      failureThreshold: 30
+    resources:
+      requests: {cpu: 10m, memory: 8Mi}
+      limits: {cpu: 100m, memory: 32Mi}
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: paymentservice
+  namespace: qshield-cni-smoke
+spec:
+  selector: {app: paymentservice, quantumshield.io/network-state: active}
+  ports: [{name: probe, port: 15005, targetPort: 15005, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: qshield-cni-smoke
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: active-paymentservice
+  namespace: qshield-cni-smoke
+spec:
+  podSelector:
+    matchLabels: {app: paymentservice, quantumshield.io/network-state: active}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {app: qshield-packet-probe, quantumshield.io/network-state: active}}
+    ports: [{port: 15005, protocol: TCP}]
+  egress:
+  - to:
+    - podSelector: {matchLabels: {app: qshield-packet-probe, quantumshield.io/network-state: active}}
+    ports: [{port: 15005, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: active-packet-probe
+  namespace: qshield-cni-smoke
+spec:
+  podSelector:
+    matchLabels: {app: qshield-packet-probe, quantumshield.io/network-state: active}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  # This temporary sink must accept the quarantined target so its outbound deny is measured at the target.
+  - from:
+    - podSelector: {matchLabels: {app: paymentservice}}
+    ports: [{port: 15005, protocol: TCP}]
+  egress:
+  - to:
+    # Let the probe reach target ingress; default-deny on target must block the packet.
+    - podSelector: {matchLabels: {app: paymentservice}}
+    ports: [{port: 15005, protocol: TCP}]

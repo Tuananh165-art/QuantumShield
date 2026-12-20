@@ -23,6 +23,9 @@ resources:
 - frontend.yaml
 - loadgenerator.yaml
 - paymentservice.yaml
+- paymentservice-honey-secret.yaml
 - productcatalogservice.yaml
 - recommendationservice.yaml
 - shippingservice.yaml
+patches:
+- path: paymentservice-honey-secret-patch.yaml

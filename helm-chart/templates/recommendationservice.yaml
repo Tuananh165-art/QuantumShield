@@ -73,10 +73,13 @@ spec:
         ports:
         - containerPort: 8080
         readinessProbe:
+          timeoutSeconds: 3
           periodSeconds: 5
           grpc:
             port: 8080
         livenessProbe:
+          timeoutSeconds: 3
+          failureThreshold: 5
           periodSeconds: 5
           grpc:
             port: 8080

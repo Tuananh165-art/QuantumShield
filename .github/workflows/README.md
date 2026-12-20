@@ -1,51 +1,17 @@
 # GitHub Actions Workflows
 
-This page describes the CI/CD workflows for the Online Boutique app, which run in [Github Actions](https://github.com/GoogleCloudPlatform/microservices-demo/actions).
+## Pull request checks
 
-## Infrastructure
+`ci-pr.yaml` runs the upstream Go/.NET unit tests and `go test ./...` for the complete frontend module. `ci-main.yaml` repeats the frontend module tests on main/release pushes. `quantumshield-ci.yaml` runs the QuantumShield security pipeline: secret checks, workflow and contract lint, orchestrator tests, SAST, dependency scanning, rendered manifest/IaC scanning, and digest-bound image evidence. Pull request workflows have read-only repository permissions and no cloud identity or deployment step.
 
-The CI/CD pipelines for Online Boutique run on standard GitHub-hosted runners (Ubuntu). 
+`dast-pqc-verify.yaml` is a separate local-only gate. It runs a pinned Nuclei scan against the ephemeral loopback NGINX endpoint and checks hybrid TLS negotiation plus classical-only refusal. It has no cloud credentials and does not verify a public or AWS endpoint.
 
-We also host a test GKE cluster, which is where the deploy tests run. Every PR has its own namespace in the cluster.
+`quantumshield-aws-foundation-audit.yaml` is manually dispatched on the configured branch and repository; protect that branch in GitHub. It uses immutable GitHub OIDC subject claims to assume the persistent Terraform root's read-only inspection role, then checks S3 versioning, Object Lock COMPLIANCE retention and SSE-KMS. It is not a pull-request workflow and cannot write to AWS.
 
-## Workflows
+## Archived GKE workflows
 
-**Note**: In order for the current CI/CD setup to work on your pull request, you must branch directly off the repo (no forks). This is because the Github secrets necessary for these tests aren't copied over when you fork.
+The inherited GKE staging deploy and namespace cleanup workflows were removed. `ci-main.yaml` runs only code tests. Local QuantumShield acceptance uses an explicitly selected local Kubernetes context instead.
 
-### Code Tests - [ci-pr.yaml](ci-pr.yaml)
+## Release publishing
 
-These tests run on every commit for every open PR, as well as any commit to main / any release branch. Currently, this workflow runs only Go unit tests.
-
-
-### Deploy Tests- [ci-pr.yaml](ci-pr.yaml)
-
-These tests run on every commit for every open PR, as well as any commit to main / any release branch. This workflow:
-
-1. Creates a dedicated GKE namespace for that PR, if it doesn't already exist, in the PR GKE cluster.
-2. Uses `skaffold run` to build and push the images specific to that PR commit. Then skaffold deploys those images, via `kubernetes-manifests`, to the PR namespace in the test cluster.
-3. Tests to make sure all the pods start up and become ready.
-4. Gets the LoadBalancer IP for the frontend service.
-5. Comments that IP in the pull request, for staging.
-
-### Push and Deploy Latest - [push-deploy](push-deploy.yml)
-
-This is the Continuous Deployment workflow, and it runs on every commit to the main branch. This workflow:
-
-1. Builds the container images for every service, tagging as `latest`.
-2. Pushes those images to Google Container Registry.
-
-Note that this workflow does not update the image tags used in `release/kubernetes-manifests.yaml` - these release manifests are tied to a stable `v0.x.x` release.
-
-### Cleanup - [cleanup.yaml](cleanup.yaml)
-
-This workflow runs on an hourly schedule (and can be triggered manually via `workflow_dispatch`) to delete PR-specific GKE namespaces (`pr<N>`) in the test cluster for pull requests that have been closed or merged.
-
-### Manual Release Builder - [make-release.yaml](make-release.yaml)
-
-This workflow is manually triggered via the `workflow_dispatch` event to automate the release process. When run, it:
-1. Validates the release version format.
-2. Automates the build and push of container images to Google Cloud Build.
-3. Automatically regenerates Kubernetes manifests and Kustomize bases.
-4. Packages and pushes the Helm chart.
-5. Branches and tags the repository.
-6. Opens a new Pull Request targeting `main` with the release checklist.
+The inherited GCP `make-release.yaml` GitHub Actions entrypoint was removed so this repository cannot authenticate to Google Cloud or publish Online Boutique images to Google Artifact Registry through a manually dispatched workflow. The upstream files under `docs/releasing/` remain for source provenance only and are not part of the QuantumShield release path. AWS image publication is performed by the reviewed local `scripts/publish-aws-ecr-images.ps1` workflow in `docs/guides/03-aws-terraform-deploy-guide.md`; this script is not run by GitHub Actions and requires an operator-configured AWS identity and Terraform state.

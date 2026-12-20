@@ -189,7 +189,11 @@
         if (productDescription.length > 350) { // Shorten descriptions that are too long
           productDescription = productDescription.substring(0, 330) + '...';
         }
-        botProductDescription.innerHTML = "<b>" + product["name"] + "</b><br>" + productDescription;
+        const productName = document.createElement("b");
+        productName.textContent = product["name"];
+        botProductDescription.appendChild(productName);
+        botProductDescription.appendChild(document.createElement("br"));
+        botProductDescription.appendChild(document.createTextNode(productDescription));
         botProductDiv.appendChild(botProductDescription);
 
         // Append main product div into the root products div

@@ -92,9 +92,12 @@ spec:
         - name: EXTRA_LATENCY
           value: {{ .Values.productCatalogService.extraLatency }}
         readinessProbe:
+          timeoutSeconds: 3
           grpc:
             port: 3550
         livenessProbe:
+          timeoutSeconds: 3
+          failureThreshold: 5
           grpc:
             port: 3550
         resources:

@@ -1,0 +1,138 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cloudflared
+  namespace: boutique
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudflared
+  namespace: boutique
+  labels:
+    app: cloudflared
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cloudflared
+      quantumshield.io/network-state: active
+  template:
+    metadata:
+      labels:
+        app: cloudflared
+        quantumshield.io/network-state: active
+    spec:
+      serviceAccountName: cloudflared
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: cloudflared
+          image: cloudflare/cloudflared:2026.12.0@sha256:9279d09c5f587cdbab2ae8caceb5ea6a9b887e003973d8af2056177e51ff5640
+          imagePullPolicy: IfNotPresent
+          command: [cloudflared, tunnel, --no-autoupdate, --protocol, quic, --loglevel, info, --metrics, 0.0.0.0:2000, run, --post-quantum]
+          env:
+            - name: TUNNEL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: cloudflare-tunnel-token
+                  key: token
+          ports:
+            - {name: metrics, containerPort: 2000}
+          readinessProbe:
+            httpGet: {path: /ready, port: metrics}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cloudflared-to-frontend
+  namespace: boutique
+spec:
+  podSelector:
+    matchLabels: {app: frontend, quantumshield.io/network-state: active}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: cloudflared, quantumshield.io/network-state: active}
+      ports:
+        - {port: 8080, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudflared-egress
+  namespace: boutique
+spec:
+  podSelector:
+    matchLabels: {app: cloudflared, quantumshield.io/network-state: active}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - {ipBlock: {cidr: 198.41.192.167/32}}
+        - {ipBlock: {cidr: 198.41.192.67/32}}
+        - {ipBlock: {cidr: 198.41.192.57/32}}
+        - {ipBlock: {cidr: 198.41.192.107/32}}
+        - {ipBlock: {cidr: 198.41.192.27/32}}
+        - {ipBlock: {cidr: 198.41.192.7/32}}
+        - {ipBlock: {cidr: 198.41.192.227/32}}
+        - {ipBlock: {cidr: 198.41.192.47/32}}
+        - {ipBlock: {cidr: 198.41.192.37/32}}
+        - {ipBlock: {cidr: 198.41.192.77/32}}
+        - {ipBlock: {cidr: 198.41.200.13/32}}
+        - {ipBlock: {cidr: 198.41.200.193/32}}
+        - {ipBlock: {cidr: 198.41.200.33/32}}
+        - {ipBlock: {cidr: 198.41.200.233/32}}
+        - {ipBlock: {cidr: 198.41.200.53/32}}
+        - {ipBlock: {cidr: 198.41.200.63/32}}
+        - {ipBlock: {cidr: 198.41.200.113/32}}
+        - {ipBlock: {cidr: 198.41.200.73/32}}
+        - {ipBlock: {cidr: 198.41.200.43/32}}
+        - {ipBlock: {cidr: 198.41.200.23/32}}
+        - {ipBlock: {cidr: 2606:4700:a0::1/128}}
+        - {ipBlock: {cidr: 2606:4700:a0::2/128}}
+        - {ipBlock: {cidr: 2606:4700:a0::3/128}}
+        - {ipBlock: {cidr: 2606:4700:a0::4/128}}
+        - {ipBlock: {cidr: 2606:4700:a0::5/128}}
+        - {ipBlock: {cidr: 2606:4700:a0::6/128}}
+        - {ipBlock: {cidr: 2606:4700:a0::7/128}}
+        - {ipBlock: {cidr: 2606:4700:a0::8/128}}
+        - {ipBlock: {cidr: 2606:4700:a0::9/128}}
+        - {ipBlock: {cidr: 2606:4700:a0::10/128}}
+        - {ipBlock: {cidr: 2606:4700:a8::1/128}}
+        - {ipBlock: {cidr: 2606:4700:a8::2/128}}
+        - {ipBlock: {cidr: 2606:4700:a8::3/128}}
+        - {ipBlock: {cidr: 2606:4700:a8::4/128}}
+        - {ipBlock: {cidr: 2606:4700:a8::5/128}}
+        - {ipBlock: {cidr: 2606:4700:a8::6/128}}
+        - {ipBlock: {cidr: 2606:4700:a8::7/128}}
+        - {ipBlock: {cidr: 2606:4700:a8::8/128}}
+        - {ipBlock: {cidr: 2606:4700:a8::9/128}}
+        - {ipBlock: {cidr: 2606:4700:a8::10/128}}
+      ports:
+        - {port: 7844, protocol: UDP}

@@ -90,9 +90,12 @@ spec:
           value: "1"
         {{- end }}
         readinessProbe:
+          timeoutSeconds: 3
           grpc:
             port: 50051
         livenessProbe:
+          timeoutSeconds: 3
+          failureThreshold: 5
           grpc:
             port: 50051
         resources:

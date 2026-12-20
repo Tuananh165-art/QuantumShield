@@ -1,0 +1,28 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: quantumshield-admission}
+policies: [../require-nonroot.yaml, ../require-image-digest.yaml, ../require-networkpolicy.yaml, ../protect-network-state.yaml, ../protect-quarantined-pod-deletion.yaml, ../protect-network-policies.yaml, ../require-active-service-selector.yaml]
+resources: [resources.yaml]
+context: context.yaml
+userinfo: user-info.yaml
+results:
+  - {isValidatingPolicy: true, policy: require-nonroot, resources: [digest-pod], kind: Pod, result: pass}
+  - {isValidatingPolicy: true, policy: require-nonroot, resources: [tag-only-pod], kind: Pod, result: pass}
+  - {isValidatingPolicy: true, policy: require-nonroot, resources: [unsafe-init], kind: Pod, result: fail}
+  - {isValidatingPolicy: true, policy: require-nonroot, resources: [system-pod], kind: Pod, result: skip}
+  - {isValidatingPolicy: true, policy: require-image-digest, resources: [digest-pod], kind: Pod, result: pass}
+  - {isValidatingPolicy: true, policy: require-image-digest, resources: [tag-only-pod], kind: Pod, result: fail}
+  - {isValidatingPolicy: true, policy: require-image-digest, resources: [unsafe-init], kind: Pod, result: fail}
+  - {isValidatingPolicy: true, policy: require-image-digest, resources: [system-pod], kind: Pod, result: skip}
+  - {isValidatingPolicy: true, policy: require-networkpolicy, resources: [digest-pod], kind: Pod, result: pass}
+  - {isValidatingPolicy: true, policy: require-networkpolicy, resources: [tag-only-pod], kind: Pod, result: pass}
+  - {isValidatingPolicy: true, policy: protect-network-state, resources: [digest-pod], kind: Pod, result: pass}
+  - {isValidatingPolicy: true, policy: protect-network-state, resources: [tag-only-pod], kind: Pod, result: pass}
+  - {isValidatingPolicy: true, policy: protect-network-state, resources: [unsafe-init], kind: Pod, result: fail}
+  - {isValidatingPolicy: true, policy: require-active-service-selector, resources: [bypass], kind: Service, result: fail}
+  - {isValidatingPolicy: true, policy: require-active-service-selector, resources: [active-service], kind: Service, result: pass}
+  - {isValidatingPolicy: true, policy: protect-network-policies, resources: [admission-default-deny], kind: NetworkPolicy, result: pass}
+  - {isValidatingPolicy: true, policy: protect-network-policies, resources: [allow-active], kind: NetworkPolicy, result: pass}
+  - {isValidatingPolicy: true, policy: protect-network-policies, resources: [select-quarantined], kind: NetworkPolicy, result: fail}
+  - {isValidatingPolicy: true, policy: protect-quarantined-pod-deletion, resources: [quarantined-delete], kind: Pod, operation: DELETE, result: fail}
+  - {isValidatingPolicy: true, policy: protect-quarantined-pod-deletion, resources: [active-delete], kind: Pod, operation: DELETE, result: pass}

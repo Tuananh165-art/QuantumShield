@@ -1,0 +1,67 @@
+name: QuantumShield AWS foundation audit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-evidence-bucket:
+    if: github.repository == vars.QS_AWS_GITHUB_REPOSITORY && github.ref == format('refs/heads/{0}', vars.QS_AWS_GITHUB_BRANCH)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.QS_AWS_REGION }}
+      AWS_ROLE_ARN: ${{ vars.QS_AWS_INSPECT_ROLE_ARN }}
+      AWS_ACCOUNT_ID: ${{ vars.QS_AWS_ACCOUNT_ID }}
+      EVIDENCE_BUCKET: ${{ vars.QS_EVIDENCE_BUCKET }}
+      EVIDENCE_KMS_KEY_ARN: ${{ vars.QS_EVIDENCE_KMS_KEY_ARN }}
+      EVIDENCE_RETENTION_DAYS: ${{ vars.QS_EVIDENCE_RETENTION_DAYS }}
+      EXPECTED_REPOSITORY: ${{ vars.QS_AWS_GITHUB_REPOSITORY }}
+      EXPECTED_BRANCH: ${{ vars.QS_AWS_GITHUB_BRANCH }}
+    steps:
+      - name: Validate protected repository settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_REPOSITORY" == "$GITHUB_REPOSITORY" ]]
+          [[ "$EXPECTED_BRANCH" == "${GITHUB_REF#refs/heads/}" ]]
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]]
+          [[ "$AWS_ROLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$ ]]
+          [[ "${AWS_ROLE_ARN#arn:aws:iam::}" == "$AWS_ACCOUNT_ID":role/* ]]
+          [[ "$AWS_REGION" =~ ^[a-z0-9-]+$ ]]
+          [[ "$EVIDENCE_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]]
+          [[ "$EVIDENCE_KMS_KEY_ARN" == "arn:aws:kms:${AWS_REGION}:${AWS_ACCOUNT_ID}:key/"* ]]
+          [[ "$EVIDENCE_RETENTION_DAYS" =~ ^[0-9]+$ ]]
+          (( EVIDENCE_RETENTION_DAYS >= 1 && EVIDENCE_RETENTION_DAYS <= 36500 ))
+      - name: Assume the read-only GitHub OIDC role
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.QS_AWS_INSPECT_ROLE_ARN }}
+          role-session-name: qshield-audit-${{ github.run_id }}
+          role-duration-seconds: 900
+          aws-region: ${{ vars.QS_AWS_REGION }}
+          allowed-account-ids: ${{ vars.QS_AWS_ACCOUNT_ID }}
+          mask-aws-account-id: true
+      - name: Verify evidence storage configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          versioning=$(aws s3api get-bucket-versioning --bucket "$EVIDENCE_BUCKET" --query Status --output text --no-cli-pager)
+          lock=$(aws s3api get-object-lock-configuration --bucket "$EVIDENCE_BUCKET" --query ObjectLockEnabled --output text --no-cli-pager)
+          retention_mode=$(aws s3api get-object-lock-configuration --bucket "$EVIDENCE_BUCKET" --query Rule.DefaultRetention.Mode --output text --no-cli-pager)
+          retention_days=$(aws s3api get-object-lock-configuration --bucket "$EVIDENCE_BUCKET" --query Rule.DefaultRetention.Days --output text --no-cli-pager)
+          encryption=$(aws s3api get-bucket-encryption --bucket "$EVIDENCE_BUCKET" --query 'Rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm' --output text --no-cli-pager)
+          kms_key=$(aws s3api get-bucket-encryption --bucket "$EVIDENCE_BUCKET" --query 'Rules[0].ApplyServerSideEncryptionByDefault.KMSMasterKeyID' --output text --no-cli-pager)
+          [[ "$versioning" == Enabled ]]
+          [[ "$lock" == Enabled ]]
+          [[ "$retention_mode" == COMPLIANCE ]]
+          [[ "$retention_days" == "$EVIDENCE_RETENTION_DAYS" ]]
+          [[ "$encryption" == aws:kms ]]
+          [[ "$kms_key" == "$EVIDENCE_KMS_KEY_ARN" ]]
+          aws sts get-caller-identity --query Account --output text --no-cli-pager >/dev/null
+          echo 'PASS: evidence bucket versioning, COMPLIANCE retention and SSE-KMS match the configured foundation.'

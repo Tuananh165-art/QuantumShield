@@ -1,5 +1,7 @@
 # Releasing Online Boutique
 
+> Legacy upstream release documentation: this procedure publishes to Google Artifact Registry. QuantumShield removed its GitHub Actions release entrypoint and does not use these scripts. Use the operator-reviewed AWS ECR publisher in `docs/guides/03-aws-terraform-deploy-guide.md` for QuantumShield deployments.
+
 This document walks through the process of creating a new release of Online Boutique.
 
 ## Prerequisites for tagging a release
@@ -31,8 +33,8 @@ The preferred way to start a new release is to run the **Manual Release Builder*
 3. Click the **Run workflow** dropdown button.
 4. Fill in the parameters:
    - **The release version (e.g., v0.3.5)**: Set the version string `vX.Y.Z`.
-   - **The repository prefix for container images**: Defaults to `us-central1-docker.pkg.dev/online-boutique-ci/microservices-demo`.
-   - **The Google Cloud Project ID for the release CI**: Defaults to `online-boutique-ci`.
+
+   The workflow only runs from `main` and publishes to the fixed `online-boutique-ci` project and `us-central1-docker.pkg.dev/online-boutique-ci/microservices-demo` image repository. It validates the version and fixed destinations before requesting Google Cloud credentials.
 5. Click **Run workflow**.
 
 This workflow will:
@@ -41,6 +43,8 @@ This workflow will:
 3. Package and push the Helm chart.
 4. Create and push a new branch `release/vX.Y.Z` and a git tag `vX.Y.Z`.
 5. Automatically open a Pull Request targeting `main` with the release checklist.
+
+Use a new `vX.Y.Z` for every release. The workflow and manual script reject a version whose tag or release branch already exists before building or publishing images.
 
 ### Alternative: Manual release script
 

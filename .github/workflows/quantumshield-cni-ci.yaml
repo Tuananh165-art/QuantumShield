@@ -1,0 +1,125 @@
+name: QuantumShield local CNI packet checks
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/quantumshield-cni-ci.yaml'
+      - 'kustomize/**'
+      - 'scripts/check-local-context.ps1'
+      - 'scripts/local-kube-delete.ps1'
+      - 'scripts/probe-quarantine.ps1'
+      - 'scripts/setup-local-cluster.ps1'
+      - 'scripts/test-local-cluster-bootstrap.ps1'
+      - 'scripts/test-local-cni-enforcement.ps1'
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: quantumshield-cni-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cni-packet-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      KUBECONFIG: ${{ runner.temp }}/quantumshield-kind-kubeconfig
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: {persist-credentials: false}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with: {cosign-release: v3.1.6}
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        with: {version: 4.3.3}
+      - name: Install kubectl compatible with the pinned Kubernetes 1.35 cluster
+        run: |
+          set -euo pipefail
+          version=v1.35.11
+          tool_dir="$RUNNER_TEMP/qshield-kubectl-bin"
+          mkdir -p "$tool_dir"
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://dl.k8s.io/release/$version/bin/linux/amd64/kubectl" \
+            --output "$tool_dir/kubectl"
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://dl.k8s.io/release/$version/bin/linux/amd64/kubectl.sha256" \
+            --output "$tool_dir/kubectl.sha256"
+          checksum="$(tr -d '\r\n' < "$tool_dir/kubectl.sha256")"
+          [[ "$checksum" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$checksum" "$tool_dir/kubectl" | sha256sum --check --status
+          chmod 0755 "$tool_dir/kubectl"
+          echo "$tool_dir" >> "$GITHUB_PATH"
+      - name: Install pinned kind binary with upstream checksum
+        run: |
+          set -euo pipefail
+          version=v0.33.0
+          tool_dir="$RUNNER_TEMP/qshield-kind-bin"
+          mkdir -p "$tool_dir"
+          release_url="https://github.com/kubernetes-sigs/kind/releases/download/$version"
+          curl --fail --location --silent --show-error --retry 3 "$release_url/kind-linux-amd64" --output "$tool_dir/kind"
+          curl --fail --location --silent --show-error --retry 3 "$release_url/kind-linux-amd64.sha256sum" --output "$tool_dir/kind.sha256sum"
+          expected="$(awk '{print $1}' "$tool_dir/kind.sha256sum")"
+          actual="$(sha256sum "$tool_dir/kind" | awk '{print $1}')"
+          [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$actual" == "$expected" ]]
+          chmod 0755 "$tool_dir/kind"
+          echo "$tool_dir" >> "$GITHUB_PATH"
+      - name: Verify isolated runner tools
+        run: |
+          command -v docker
+          command -v kind
+          command -v kubectl
+          command -v helm
+          test "$(helm version --short | cut -d+ -f1)" = v4.3.3
+          command -v cosign
+          kind version | grep -Eq '^kind v0[.]33[.]0([[:space:]]|$)'
+          kubectl version --client -o json | grep -Eq '"gitVersion"[[:space:]]*:[[:space:]]*"v1[.]35[.]11"'
+          command -v pwsh
+          test ! -e "$KUBECONFIG"
+          test ! -e "$RUNNER_TEMP/quantumshield-kind-owned"
+          if kind get clusters | grep -Fxq quantumshield; then
+            echo "Refusing to reuse an existing kind cluster."
+            exit 1
+          fi
+      - name: Check kind bootstrap safety contract
+        run: pwsh -NoLogo -NoProfile -File scripts/test-local-cluster-bootstrap.ps1
+      - name: Create disposable local kind cluster with Cilium
+        run: pwsh -NoLogo -NoProfile -File scripts/setup-local-cluster.ps1 -KubeconfigPath "$KUBECONFIG" -OwnershipMarkerPath "$RUNNER_TEMP/quantumshield-kind-owned" -OwnershipToken "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Probe real ingress, egress and Service selection
+        run: >-
+          pwsh -NoLogo -NoProfile -File scripts/test-local-cni-enforcement.ps1
+          -Context kind-quantumshield
+          -ReportPath "$RUNNER_TEMP/quantumshield-cni-packet-evidence.json"
+      - name: Capture CNI diagnostics on failure
+        if: failure()
+        run: |
+          kubectl --context=kind-quantumshield get nodes -o wide || true
+          kubectl --context=kind-quantumshield get pods -A -o wide || true
+          kubectl --context=kind-quantumshield get networkpolicies -A -o yaml || true
+          kubectl --context=kind-quantumshield get endpointslices -A -o yaml || true
+          kubectl --context=kind-quantumshield get events -A --sort-by=.metadata.creationTimestamp | tail -n 100 || true
+          kubectl --context=kind-quantumshield logs -n kube-system daemonset/cilium --all-containers --prefix --tail=100 || true
+      - name: Upload successful CNI packet evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: qshield-cni-packet-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/quantumshield-cni-packet-evidence.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Delete the ephemeral runner cluster
+        if: always()
+        run: |
+          ownership="$RUNNER_TEMP/quantumshield-kind-owned"
+          if [ -f "$ownership" ] && [ "$(cat "$ownership")" = "kind-quantumshield|$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]; then
+            clusters="$(kind get clusters)" || { echo "Unable to inspect kind clusters; preserving ownership marker."; exit 1; }
+            if printf '%s\n' "$clusters" | grep -Fxq quantumshield; then
+              kind delete cluster --name quantumshield || { echo "Failed to delete owned quantumshield kind cluster; preserving ownership marker."; exit 1; }
+              clusters="$(kind get clusters)" || { echo "Unable to verify kind cluster deletion; preserving ownership marker."; exit 1; }
+              if printf '%s\n' "$clusters" | grep -Fxq quantumshield; then
+                echo "Owned quantumshield kind cluster still exists; preserving ownership marker."
+                exit 1
+              fi
+            fi
+            rm -f "$ownership"
+          fi

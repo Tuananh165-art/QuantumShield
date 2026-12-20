@@ -1,0 +1,31 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kyverno
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+spec:
+  project: default
+  source:
+    repoURL: REPLACE_WITH_ECR_CHART_REPOSITORY
+    chart: kyverno
+    targetRevision: 3.10.0
+    helm:
+      releaseName: kyverno
+      valuesObject:
+        global:
+          image:
+            registry: REPLACE_WITH_ECR_REGISTRY/quantumshield
+        test:
+          image:
+            tag: v1.20.0
+        webhooksCleanup:
+          image:
+            tag: v1.20.0
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kyverno
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true

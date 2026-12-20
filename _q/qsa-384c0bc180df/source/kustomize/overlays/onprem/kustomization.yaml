@@ -1,0 +1,78 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: boutique
+resources:
+- ../../base
+- namespace.yaml
+- network-policies.yaml
+components:
+- ../../components/without-loadgenerator
+- ../../components/non-public-frontend
+images:
+  - name: us-central1-docker.pkg.dev/online-boutique-ci/microservices-demo/cartservice
+    newName: quantumshield/cartservice
+    newTag: local-v1
+  - name: us-central1-docker.pkg.dev/online-boutique-ci/microservices-demo/frontend
+    newName: quantumshield/frontend
+    newTag: local-v1
+  - name: us-central1-docker.pkg.dev/online-boutique-ci/microservices-demo/checkoutservice
+    newName: quantumshield/checkoutservice
+    newTag: local-v1
+  - name: us-central1-docker.pkg.dev/online-boutique-ci/microservices-demo/productcatalogservice
+    newName: quantumshield/productcatalogservice
+    newTag: local-v1
+  - name: us-central1-docker.pkg.dev/online-boutique-ci/microservices-demo/currencyservice
+    newName: quantumshield/currencyservice
+    newTag: local-v1
+  - name: us-central1-docker.pkg.dev/online-boutique-ci/microservices-demo/emailservice
+    newName: quantumshield/emailservice
+    newTag: local-v1
+  - name: us-central1-docker.pkg.dev/online-boutique-ci/microservices-demo/paymentservice
+    newName: quantumshield/paymentservice
+    newTag: local-v1
+  - name: us-central1-docker.pkg.dev/online-boutique-ci/microservices-demo/recommendationservice
+    newName: quantumshield/recommendationservice
+    newTag: local-v1
+  - name: us-central1-docker.pkg.dev/online-boutique-ci/microservices-demo/shippingservice
+    newName: quantumshield/shippingservice
+    newTag: local-v1
+  - name: redis
+    digest: sha256:8096655e437712b07503796fb64d81359256cfcff0ab29d95a7da72863786efb
+patches:
+- path: remove-optional.yaml
+- path: paymentservice-replicas.yaml
+- target:
+    kind: Deployment
+  patch: |-
+    - op: add
+      path: /spec/template/metadata/labels/quantumshield.io~1network-state
+      value: active
+- target:
+    kind: Service
+  path: service-selectors.yaml
+- patch: |-
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: frontend
+    spec:
+      template:
+        spec:
+          containers:
+          - name: server
+            env:
+            - name: ENABLE_ADSERVICE
+              value: "false"
+            - name: SECURE_COOKIES
+              value: "false"
+            - name: AD_SERVICE_ADDR
+              $patch: delete
+            - name: ENV_PLATFORM
+              value: onprem
+- target:
+    kind: Deployment
+    name: (cartservice|checkoutservice|currencyservice|emailservice|frontend|paymentservice|productcatalogservice|recommendationservice|shippingservice)
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/imagePullPolicy
+      value: Never

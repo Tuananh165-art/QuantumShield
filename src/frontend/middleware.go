@@ -17,8 +17,8 @@ package main
 import (
 	"context"
 	"net/http"
-	"time"
 	"os"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
@@ -26,6 +26,18 @@ import (
 
 type ctxKeyLog struct{}
 type ctxKeyRequestID struct{}
+
+func frontendCookie(name, value string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name:     name,
+		Value:    value,
+		Path:     "/",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   os.Getenv("SECURE_COOKIES") != "false",
+		SameSite: http.SameSiteLaxMode,
+	}
+}
 
 type logHandler struct {
 	log  *logrus.Logger
@@ -94,11 +106,7 @@ func ensureSessionID(next http.Handler) http.HandlerFunc {
 				u, _ := uuid.NewRandom()
 				sessionID = u.String()
 			}
-			http.SetCookie(w, &http.Cookie{
-				Name:   cookieSessionID,
-				Value:  sessionID,
-				MaxAge: cookieMaxAge,
-			})
+			http.SetCookie(w, frontendCookie(cookieSessionID, sessionID, cookieMaxAge))
 		} else if err != nil {
 			return
 		} else {

@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: qshield-admission-probe-placeholder
+  namespace: boutique
+  labels:
+    quantumshield.io/network-state: active
+spec:
+  securityContext:
+    runAsNonRoot: true
+  containers:
+  - name: app
+    image: alpine:3.24.1
+    securityContext:
+      runAsNonRoot: true

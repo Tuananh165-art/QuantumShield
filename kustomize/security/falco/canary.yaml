@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: quantumshield-canary-marker
+  namespace: boutique
+  labels: {app: quantumshield-canary}
+  annotations: {quantumshield.io/demo: "true"}
+immutable: true
+data:
+  marker: public QuantumShield test marker
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: quantumshield-canary
+  namespace: boutique
+  labels: {app: quantumshield-canary, quantumshield.io/network-state: active}
+  annotations: {quantumshield.io/demo: "true"}
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: marker-reader
+      image: alpine:3.24.1@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
+      command: [/bin/sh, -ec, "cat /app/.env.backup >/dev/null"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 1m, memory: 2Mi}
+        limits: {cpu: 50m, memory: 16Mi}
+      volumeMounts: [{name: marker, mountPath: /app, readOnly: true}]
+  volumes:
+    - name: marker
+      configMap:
+        name: quantumshield-canary-marker
+        items: [{key: marker, path: .env.backup}]

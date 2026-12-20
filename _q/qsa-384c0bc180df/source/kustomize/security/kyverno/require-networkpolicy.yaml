@@ -1,0 +1,30 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-networkpolicy
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ['']
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  matchConditions:
+    - name: boutique-pods
+      expression: object.metadata.namespace == 'boutique'
+  variables:
+    - name: policies
+      expression: resource.List('networking.k8s.io/v1', 'networkpolicies', 'boutique').items
+  validations:
+    - expression: >-
+        variables.policies.exists(p,
+        p.metadata.name == 'default-deny' &&
+        size(p.spec.podSelector.?matchLabels.orValue({})) == 0 &&
+        size(p.spec.podSelector.?matchExpressions.orValue([])) == 0 &&
+        'Ingress' in p.spec.policyTypes && 'Egress' in p.spec.policyTypes &&
+        size(p.spec.?ingress.orValue([])) == 0 && size(p.spec.?egress.orValue([])) == 0)
+      message: Install the namespace-wide bidirectional default deny before admitting Pods.

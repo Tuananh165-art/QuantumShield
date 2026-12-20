@@ -1,0 +1,22 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pqc-edge-default-deny
+  namespace: pqc-edge
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pqc-edge-from-security-ops
+  namespace: pqc-edge
+spec:
+  podSelector: {matchLabels: {app: qshield-pqc-nginx}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: security-ops}}
+          podSelector: {matchLabels: {app: ai-agent-orchestrator}}
+      ports: [{protocol: TCP, port: 8443}]

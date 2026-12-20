@@ -1,0 +1,9 @@
+extends: relaxed
+rules:
+  indentation:
+    spaces: consistent
+    indent-sequences: whatever
+    check-multi-line-strings: false
+  key-duplicates: enable
+  new-line-at-end-of-file: enable
+  trailing-spaces: enable

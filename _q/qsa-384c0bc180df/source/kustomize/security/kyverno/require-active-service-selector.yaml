@@ -1,0 +1,21 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-active-service-selector
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ['']
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [services]
+  matchConditions:
+    - name: boutique-services
+      expression: object.metadata.namespace == 'boutique'
+  validations:
+    - expression: object.spec.?selector[?'quantumshield.io/network-state'].orValue('') == 'active'
+      message: Boutique Services must select active Pods.

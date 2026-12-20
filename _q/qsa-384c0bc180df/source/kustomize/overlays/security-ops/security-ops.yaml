@@ -1,0 +1,737 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: security-ops
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: orchestrator-data
+  namespace: security-ops
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 256Mi}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ai-agent-orchestrator
+  namespace: security-ops
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-agent-orchestrator
+  namespace: security-ops
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: ai-agent-orchestrator}
+  template:
+    metadata:
+      labels: {app: ai-agent-orchestrator, quantumshield.io/network-state: active}
+    spec:
+      serviceAccountName: ai-agent-orchestrator
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: server
+        image: quantumshield/ai-agent-orchestrator:local-v1
+        imagePullPolicy: Never
+        command: ["/bin/sh", "-c"]
+        args: ["umask 077; exec uvicorn qshield.api:app --host 0.0.0.0 --port 8080 --no-access-log"]
+        ports: [{name: http, containerPort: 8080}]
+        startupProbe:
+          httpGet: {path: /healthz, port: http}
+          periodSeconds: 5
+          timeoutSeconds: 2
+          failureThreshold: 60
+        env:
+        - {name: QS_DATABASE_PATH, value: /var/lib/qshield/incidents.sqlite}
+        - {name: QS_CBOM_PATH, value: /var/run/qshield-cbom/cbom.json}
+        - {name: QS_READINESS_REPORT_PATH, value: /var/run/qshield-readiness/report.json}
+        - {name: QS_READINESS_TRUST_PATH, value: /var/run/qshield-readiness-trust/trust.json}
+        - {name: LANGGRAPH_STRICT_MSGPACK, value: "true"}
+        - {name: QS_ALLOW_SYNTHETIC_REPLAY, value: "true"}
+        - {name: OTEL_SERVICE_NAME, value: quantumshield-ai-agent-orchestrator}
+        - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: http://127.0.0.1:4317}
+        - name: QS_OPERATOR_TOKEN
+          valueFrom: {secretKeyRef: {name: qshield-orchestrator-auth, key: operator-token}}
+        - name: QS_FALCO_WEBHOOK_SECRET
+          valueFrom: {secretKeyRef: {name: qshield-orchestrator-auth, key: falco-webhook-secret}}
+        - name: QS_FALCO_FORWARDER_TOKEN
+          valueFrom: {secretKeyRef: {name: qshield-orchestrator-auth, key: falco-forwarder-token}}
+        - name: QS_ALERT_WEBHOOK_URL
+          valueFrom:
+            secretKeyRef: {name: qshield-alert-webhook, key: url, optional: true}
+        - {name: QS_APPROVAL_HMAC_FILE, value: /var/run/qshield/approval-hmac}
+        - {name: QS_K8S_MCP_TOKEN, valueFrom: {secretKeyRef: {name: qshield-mcp-auth, key: k8s-mcp}}}
+        - {name: QS_FORENSICS_MCP_TOKEN, valueFrom: {secretKeyRef: {name: qshield-mcp-auth, key: forensics-mcp}}}
+        - {name: QS_GITHUB_MCP_TOKEN, valueFrom: {secretKeyRef: {name: qshield-mcp-auth, key: github-mcp}}}
+        - {name: QS_CONTAINMENT_MCP_TOKEN, valueFrom: {secretKeyRef: {name: qshield-mcp-auth, key: containment-mcp}}}
+        - {name: QS_TRIVY_MCP_TOKEN, valueFrom: {secretKeyRef: {name: qshield-mcp-auth, key: trivy-mcp}}}
+        livenessProbe:
+          httpGet: {path: /healthz, port: http}
+        readinessProbe:
+          httpGet: {path: /readyz, port: http}
+        resources:
+          requests: {cpu: 25m, memory: 64Mi}
+          limits: {cpu: 500m, memory: 256Mi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        volumeMounts:
+        - {name: orchestrator-data, mountPath: /var/lib/qshield, readOnly: false}
+        - {name: approval-key, mountPath: /var/run/qshield, readOnly: true}
+        - {name: cbom, mountPath: /var/run/qshield-cbom, readOnly: true}
+        - {name: readiness-report, mountPath: /var/run/qshield-readiness, readOnly: true}
+        - {name: readiness-trust, mountPath: /var/run/qshield-readiness-trust, readOnly: true}
+      - name: otel-collector
+        image: otel/opentelemetry-collector-contrib:0.160.0@sha256:799dc6cf12c96192af37b5bdba804da8c10b3bc563b43cb90c3f3c58d9572ad6
+        args: [--config=/etc/otelcol-contrib/config.yaml]
+        ports: [{name: otlp-grpc, containerPort: 4317}]
+        resources:
+          requests: {cpu: 25m, memory: 32Mi}
+          limits: {cpu: 200m, memory: 128Mi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        volumeMounts:
+        - {name: otel-config, mountPath: /etc/otelcol-contrib, readOnly: true}
+      volumes:
+      - name: orchestrator-data
+        persistentVolumeClaim: {claimName: orchestrator-data}
+      - name: approval-key
+        secret:
+          secretName: qshield-approval-key
+          items: [{key: approval-hmac, path: approval-hmac}]
+          defaultMode: 0440
+      - name: cbom
+        configMap:
+          name: qshield-cbom
+          optional: true
+          items: [{key: cbom.json, path: cbom.json}]
+      - name: readiness-report
+        configMap:
+          name: qshield-readiness-report
+          optional: true
+          items: [{key: report.json, path: report.json}]
+      - name: readiness-trust
+        configMap:
+          name: qshield-readiness-trust
+          optional: true
+          items: [{key: trust.json, path: trust.json}]
+      - name: otel-config
+        configMap:
+          name: qshield-otel-collector
+          items: [{key: config.yaml, path: config.yaml}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ai-agent-orchestrator
+  namespace: security-ops
+spec:
+  selector: {app: ai-agent-orchestrator, quantumshield.io/network-state: active}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: k8s-mcp
+  namespace: security-ops
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: k8s-mcp
+  namespace: security-ops
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: k8s-mcp}
+  template:
+    metadata:
+      labels: {app: k8s-mcp, quantumshield.io/network-state: active}
+    spec:
+      serviceAccountName: k8s-mcp
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: server
+        image: quantumshield/ai-agent-orchestrator:local-v1
+        imagePullPolicy: Never
+        command: ["python", "-m", "qshield.mcp.k8s_server"]
+        env:
+        - {name: QS_MCP_TOKEN, valueFrom: {secretKeyRef: {name: qshield-mcp-auth, key: k8s-mcp}}}
+        ports: [{name: http, containerPort: 8000}]
+        startupProbe:
+          httpGet: {path: /healthz, port: http}
+          periodSeconds: 5
+          timeoutSeconds: 2
+          failureThreshold: 60
+        livenessProbe:
+          httpGet: {path: /healthz, port: http}
+        readinessProbe:
+          httpGet: {path: /healthz, port: http}
+        resources:
+          requests: {cpu: 25m, memory: 64Mi}
+          limits: {cpu: 500m, memory: 256Mi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: k8s-mcp
+  namespace: security-ops
+spec:
+  selector: {app: k8s-mcp, quantumshield.io/network-state: active}
+  ports: [{name: http, port: 8000, targetPort: http}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: forensics-mcp
+  namespace: security-ops
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forensics-mcp
+  namespace: security-ops
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: forensics-mcp}
+  template:
+    metadata:
+      labels: {app: forensics-mcp, quantumshield.io/network-state: active}
+    spec:
+      serviceAccountName: forensics-mcp
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: server
+        image: quantumshield/ai-agent-orchestrator:local-v1
+        imagePullPolicy: Never
+        command: ["python", "-m", "qshield.mcp.forensics_server"]
+        env:
+        - {name: QS_MCP_TOKEN, valueFrom: {secretKeyRef: {name: qshield-mcp-auth, key: forensics-mcp}}}
+        - {name: QS_WORM_MODE, value: memory}
+        ports: [{name: http, containerPort: 8001}]
+        startupProbe:
+          httpGet: {path: /healthz, port: http}
+          periodSeconds: 5
+          timeoutSeconds: 2
+          failureThreshold: 60
+        livenessProbe:
+          httpGet: {path: /healthz, port: http}
+        readinessProbe:
+          httpGet: {path: /healthz, port: http}
+        resources:
+          requests: {cpu: 25m, memory: 64Mi}
+          limits: {cpu: 500m, memory: 256Mi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        volumeMounts:
+        - {name: evidence-key, mountPath: /var/run/qshield, readOnly: true}
+      volumes:
+      - name: evidence-key
+        secret:
+          secretName: qshield-evidence-key
+          items:
+          - {key: evidence-seed, path: evidence-seed}
+          - {key: evidence-public-keys.json, path: evidence-public-keys.json}
+          defaultMode: 0440
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: forensics-mcp
+  namespace: security-ops
+spec:
+  selector: {app: forensics-mcp, quantumshield.io/network-state: active}
+  ports: [{name: http, port: 8001, targetPort: http}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: github-mcp
+  namespace: security-ops
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: github-mcp
+  namespace: security-ops
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: github-mcp}
+  template:
+    metadata:
+      labels: {app: github-mcp, quantumshield.io/network-state: active}
+    spec:
+      serviceAccountName: github-mcp
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: server
+        image: quantumshield/ai-agent-orchestrator:local-v1
+        imagePullPolicy: Never
+        command: ["python", "-m", "qshield.mcp.github_server"]
+        env:
+        - {name: QS_MCP_TOKEN, valueFrom: {secretKeyRef: {name: qshield-mcp-auth, key: github-mcp}}}
+        ports: [{name: http, containerPort: 8002}]
+        startupProbe:
+          httpGet: {path: /healthz, port: http}
+          periodSeconds: 5
+          timeoutSeconds: 2
+          failureThreshold: 60
+        livenessProbe:
+          httpGet: {path: /healthz, port: http}
+        readinessProbe:
+          httpGet: {path: /healthz, port: http}
+        resources:
+          requests: {cpu: 25m, memory: 64Mi}
+          limits: {cpu: 500m, memory: 256Mi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: github-mcp
+  namespace: security-ops
+spec:
+  selector: {app: github-mcp, quantumshield.io/network-state: active}
+  ports: [{name: http, port: 8002, targetPort: http}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: containment-mcp
+  namespace: security-ops
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: containment-mcp
+  namespace: security-ops
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: containment-mcp}
+  template:
+    metadata:
+      labels: {app: containment-mcp, quantumshield.io/network-state: active}
+    spec:
+      serviceAccountName: containment-mcp
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: server
+        image: quantumshield/ai-agent-orchestrator:local-v1
+        imagePullPolicy: Never
+        command: ["python", "-m", "qshield.mcp.containment_server"]
+        env:
+        - {name: QS_MCP_TOKEN, valueFrom: {secretKeyRef: {name: qshield-mcp-auth, key: containment-mcp}}}
+        ports: [{name: http, containerPort: 8003}]
+        startupProbe:
+          httpGet: {path: /healthz, port: http}
+          periodSeconds: 5
+          timeoutSeconds: 2
+          failureThreshold: 60
+        livenessProbe:
+          httpGet: {path: /healthz, port: http}
+        readinessProbe:
+          httpGet: {path: /healthz, port: http}
+        resources:
+          requests: {cpu: 25m, memory: 64Mi}
+          limits: {cpu: 500m, memory: 256Mi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        volumeMounts:
+        - {name: approval-key, mountPath: /var/run/qshield, readOnly: true}
+      volumes:
+      - name: approval-key
+        secret:
+          secretName: qshield-approval-key
+          items: [{key: approval-hmac, path: approval-hmac}]
+          defaultMode: 0440
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: containment-mcp
+  namespace: security-ops
+spec:
+  selector: {app: containment-mcp, quantumshield.io/network-state: active}
+  ports: [{name: http, port: 8003, targetPort: http}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: trivy-mcp
+  namespace: security-ops
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trivy-mcp
+  namespace: security-ops
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: trivy-mcp}
+  template:
+    metadata:
+      labels: {app: trivy-mcp, quantumshield.io/network-state: active}
+    spec:
+      serviceAccountName: trivy-mcp
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: server
+        image: quantumshield/ai-agent-orchestrator:local-v1
+        imagePullPolicy: Never
+        command: ["python", "-m", "qshield.mcp.trivy_server"]
+        env:
+        - {name: QS_MCP_TOKEN, valueFrom: {secretKeyRef: {name: qshield-mcp-auth, key: trivy-mcp}}}
+        ports: [{name: http, containerPort: 8004}]
+        startupProbe:
+          httpGet: {path: /healthz, port: http}
+          periodSeconds: 5
+          timeoutSeconds: 2
+          failureThreshold: 60
+        livenessProbe:
+          httpGet: {path: /healthz, port: http}
+        readinessProbe:
+          httpGet: {path: /healthz, port: http}
+        resources:
+          requests: {cpu: 25m, memory: 64Mi}
+          limits: {cpu: 500m, memory: 256Mi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        volumeMounts:
+        - {name: scan-report, mountPath: /var/run/qshield, readOnly: true}
+      volumes:
+      - name: scan-report
+        configMap:
+          name: qshield-trivy-report
+          items: [{key: trivy-summary.json, path: trivy-summary.json}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trivy-mcp
+  namespace: security-ops
+spec:
+  selector: {app: trivy-mcp, quantumshield.io/network-state: active}
+  ports: [{name: http, port: 8004, targetPort: http}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: qshield-forensic-reader
+  namespace: boutique
+rules:
+- apiGroups: [""]
+  resources: [pods, pods/log]
+  verbs: [get]
+- apiGroups: [""]
+  resources: [events]
+  verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: qshield-pod-inspector
+  namespace: boutique
+rules:
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: qshield-containment
+  namespace: boutique
+rules:
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: qshield-forensic-reader
+  namespace: boutique
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: qshield-forensic-reader}
+subjects:
+- {kind: ServiceAccount, name: forensics-mcp, namespace: security-ops}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: qshield-pod-inspector
+  namespace: boutique
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: qshield-pod-inspector}
+subjects:
+- {kind: ServiceAccount, name: k8s-mcp, namespace: security-ops}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: qshield-endpoint-reader
+  namespace: boutique
+rules:
+- apiGroups: [discovery.k8s.io]
+  resources: [endpointslices]
+  verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: qshield-endpoint-reader
+  namespace: boutique
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: qshield-endpoint-reader}
+subjects:
+- {kind: ServiceAccount, name: k8s-mcp, namespace: security-ops}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: qshield-containment
+  namespace: boutique
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: qshield-containment}
+subjects:
+- {kind: ServiceAccount, name: containment-mcp, namespace: security-ops}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: security-ops
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: orchestrator
+  namespace: security-ops
+spec:
+  podSelector:
+    matchLabels: {app: ai-agent-orchestrator, quantumshield.io/network-state: active}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: falco}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: falcosidekick, quantumshield.io/network-state: active}
+    - podSelector:
+        matchLabels: {app.kubernetes.io/name: falcosidekick, quantumshield.io/network-state: active}
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: monitoring}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: prometheus, quantumshield.io/network-state: active}
+    - podSelector:
+        matchLabels: {app.kubernetes.io/name: prometheus, quantumshield.io/network-state: active}
+    ports: [{port: 8080, protocol: TCP}]
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+      podSelector: {matchLabels: {k8s-app: kube-dns}}
+    ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+  - to:
+    - podSelector: {matchLabels: {app: k8s-mcp, quantumshield.io/network-state: active}}
+    ports: [{port: 8000, protocol: TCP}]
+  - to:
+    - podSelector: {matchLabels: {app: forensics-mcp, quantumshield.io/network-state: active}}
+    ports: [{port: 8001, protocol: TCP}]
+  - to:
+    - podSelector: {matchLabels: {app: github-mcp, quantumshield.io/network-state: active}}
+    ports: [{port: 8002, protocol: TCP}]
+  - to:
+    - podSelector: {matchLabels: {app: containment-mcp, quantumshield.io/network-state: active}}
+    ports: [{port: 8003, protocol: TCP}]
+  - to:
+    - podSelector: {matchLabels: {app: trivy-mcp, quantumshield.io/network-state: active}}
+    ports: [{port: 8004, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: k8s-mcp
+  namespace: security-ops
+spec:
+  podSelector:
+    matchLabels: {app: k8s-mcp, quantumshield.io/network-state: active}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {app: ai-agent-orchestrator, quantumshield.io/network-state: active}}
+    ports: [{port: 8000, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: forensics-mcp
+  namespace: security-ops
+spec:
+  podSelector:
+    matchLabels: {app: forensics-mcp, quantumshield.io/network-state: active}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {app: ai-agent-orchestrator, quantumshield.io/network-state: active}}
+    ports: [{port: 8001, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: github-mcp
+  namespace: security-ops
+spec:
+  podSelector:
+    matchLabels: {app: github-mcp, quantumshield.io/network-state: active}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {app: ai-agent-orchestrator, quantumshield.io/network-state: active}}
+    ports: [{port: 8002, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: containment-mcp
+  namespace: security-ops
+spec:
+  podSelector:
+    matchLabels: {app: containment-mcp, quantumshield.io/network-state: active}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {app: ai-agent-orchestrator, quantumshield.io/network-state: active}}
+    ports: [{port: 8003, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trivy-mcp
+  namespace: security-ops
+spec:
+  podSelector:
+    matchLabels: {app: trivy-mcp, quantumshield.io/network-state: active}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {app: ai-agent-orchestrator, quantumshield.io/network-state: active}}
+    ports: [{port: 8004, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: local-kubernetes-api
+  namespace: security-ops
+spec:
+  podSelector:
+    matchLabels: {quantumshield.io/network-state: active}
+    matchExpressions:
+    - {key: app, operator: In, values: [k8s-mcp, forensics-mcp, containment-mcp]}
+  policyTypes: [Egress]
+  # Check the local Service IP and CNI post-DNAT endpoint before deployment.
+  egress:
+  - to:
+    - ipBlock: {cidr: 10.96.0.1/32}
+    ports: [{port: 443, protocol: TCP}]
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+      podSelector: {matchLabels: {component: kube-apiserver}}
+    ports: [{port: 6443, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: packet-probe-egress
+  namespace: security-ops
+spec:
+  podSelector:
+    matchLabels: {app: qshield-packet-probe, quantumshield.io/network-state: active}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: boutique}}
+      podSelector: {matchLabels: {app: paymentservice}}
+    ports: [{port: 50051, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: packet-probe-ingress
+  namespace: security-ops
+spec:
+  podSelector:
+    matchLabels: {app: qshield-packet-probe, quantumshield.io/network-state: active}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: boutique}}
+      # Temporary sink accepts the quarantined target so egress denial is measured at the target.
+      podSelector: {matchLabels: {app: paymentservice}}
+    ports: [{port: 15005, protocol: TCP}]

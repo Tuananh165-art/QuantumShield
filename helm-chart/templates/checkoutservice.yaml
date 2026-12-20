@@ -72,9 +72,12 @@ spec:
         ports:
         - containerPort: 5050
         readinessProbe:
+          timeoutSeconds: 3
           grpc:
             port: 5050
         livenessProbe:
+          timeoutSeconds: 3
+          failureThreshold: 5
           grpc:
             port: 5050
         env:

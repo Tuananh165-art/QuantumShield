@@ -1,0 +1,42 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - network-policy.yaml
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: forensics-mcp
+      namespace: security-ops
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: forensics-mcp
+        namespace: security-ops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - {name: QS_WORM_MODE, value: minio}
+                  - {name: QS_MINIO_ENDPOINT_URL, value: https://minio.security-ops.svc.cluster.local:9000}
+                  - {name: QS_MINIO_BUCKET, value: quantumshield-forensics-worm}
+                  - {name: QS_MINIO_REGION, value: us-east-1}
+                  - {name: QS_MINIO_PREFIX, value: evidence/}
+                  - {name: QS_EVIDENCE_RETENTION_DAYS, value: "7"}
+                  - name: QS_MINIO_ACCESS_KEY
+                    valueFrom: {secretKeyRef: {name: qshield-minio-auth, key: access-key}}
+                  - name: QS_MINIO_SECRET_KEY
+                    valueFrom: {secretKeyRef: {name: qshield-minio-auth, key: secret-key}}
+                  - {name: QS_MINIO_CA_BUNDLE, value: /var/run/qshield/minio-ca/ca.crt}
+                volumeMounts:
+                  - {name: minio-ca, mountPath: /var/run/qshield/minio-ca, readOnly: true}
+            volumes:
+              - name: minio-ca
+                secret:
+                  secretName: qshield-minio-ca
+                  items: [{key: ca.crt, path: ca.crt}]
+                  defaultMode: 0440

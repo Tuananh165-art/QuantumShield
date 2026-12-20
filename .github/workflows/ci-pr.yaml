@@ -39,34 +39,25 @@ jobs:
     permissions:
       contents: read
     steps:
-    - uses: actions/checkout@v7
-    - uses: actions/setup-dotnet@v6
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
       env:
         DOTNET_INSTALL_DIR: "./.dotnet"
       with:
         dotnet-version: '10.0'
-    - uses: actions/setup-go@v7
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
-        go-version: '1.27'
-    - name: Go Unit Tests
-      timeout-minutes: 10
+        go-version: '1.27.1'
+    - name: Go Module Tests and Vet
+      timeout-minutes: 20
       run: |
-        for GO_PACKAGE in "shippingservice" "productcatalogservice" "frontend/validator"; do
-          echo "Testing $GO_PACKAGE..."
-          pushd src/$GO_PACKAGE
-          go test
-          popd
+        for GO_MODULE in "checkoutservice" "shippingservice" "productcatalogservice" "frontend"; do
+          echo "Testing and vetting $GO_MODULE..."
+          (cd "src/$GO_MODULE" && go test -mod=readonly ./... && go vet -mod=readonly ./...)
         done
     - name: C# Unit Tests
       timeout-minutes: 10
       run: |
         dotnet test src/cartservice/
-    - name: Save PR Number
-      run: |
-        mkdir -p .pr
-        echo "${{ github.event.pull_request.number }}" > .pr/PR_NUMBER
-    - name: Upload PR Number Artifact
-      uses: actions/upload-artifact@v7
-      with:
-        name: pr_number
-        path: .pr/PR_NUMBER

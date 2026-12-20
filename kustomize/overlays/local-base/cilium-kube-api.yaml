@@ -1,0 +1,19 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: local-kubernetes-api
+  namespace: security-ops
+spec:
+  endpointSelector:
+    matchLabels:
+      quantumshield.io/network-state: active
+    matchExpressions:
+    - key: app
+      operator: In
+      values: [k8s-mcp, forensics-mcp, containment-mcp]
+  egress:
+  - toEntities: [kube-apiserver]
+    toPorts:
+    - ports:
+      - {port: "443", protocol: TCP}
+      - {port: "6443", protocol: TCP}

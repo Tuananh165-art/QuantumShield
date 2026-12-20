@@ -1,0 +1,28 @@
+id: qshield-nginx-exposure
+
+info:
+  name: QuantumShield NGINX endpoint exposure checks
+  author: quantumshield
+  severity: low
+  description: Detects an NGINX version banner or a catch-all route on the local PQC gateway.
+  tags: quantumshield,misconfiguration,local
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: regex
+        part: header
+        regex:
+          - '(?im)^Server:\s*nginx/[0-9.]+'
+
+  - method: GET
+    path:
+      - "{{BaseURL}}/__qshield_dast_missing_route_7d5c6c4a__"
+    matchers:
+      - type: status
+        status: [200]

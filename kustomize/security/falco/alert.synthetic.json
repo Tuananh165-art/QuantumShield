@@ -1,0 +1,12 @@
+{
+  "uuid": "2918e742-b640-4c86-b893-b61471609683",
+  "source": "synthetic_replay",
+  "rule": "QuantumShield synthetic marker opened",
+  "priority": "Warning",
+  "output": "Canary marker opened",
+  "output_fields": {
+    "k8s.ns.name": "boutique",
+    "k8s.pod.name": "quantumshield-canary",
+    "k8s.pod.uid": "ab3e8ed9-f439-4141-92f3-b025bb746f8a"
+  }
+}

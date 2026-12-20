@@ -20,9 +20,7 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/signal"
 	"sync"
-	"syscall"
 	"time"
 
 	pb "github.com/GoogleCloudPlatform/microservices-demo/src/productcatalogservice/genproto"
@@ -96,21 +94,20 @@ func main() {
 		extraLatency = time.Duration(0)
 	}
 
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGUSR1, syscall.SIGUSR2)
-	go func() {
-		for {
-			sig := <-sigs
-			log.Printf("Received signal: %s", sig)
-			if sig == syscall.SIGUSR1 {
-				reloadCatalog = true
-				log.Infof("Enable catalog reloading")
-			} else {
-				reloadCatalog = false
-				log.Infof("Disable catalog reloading")
+	if sigs, enableSignal := catalogReloadSignals(); sigs != nil {
+		go func() {
+			for sig := range sigs {
+				log.Printf("Received signal: %s", sig)
+				if sig == enableSignal {
+					reloadCatalog = true
+					log.Infof("Enable catalog reloading")
+				} else {
+					reloadCatalog = false
+					log.Infof("Disable catalog reloading")
+				}
 			}
-		}
-	}()
+		}()
+	}
 
 	if os.Getenv("PORT") != "" {
 		port = os.Getenv("PORT")

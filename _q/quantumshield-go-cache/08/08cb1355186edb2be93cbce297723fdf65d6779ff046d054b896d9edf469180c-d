@@ -1,0 +1,8 @@
+./csql_resources.pb.go
+./csql_service.pb.go
+./csql_service_grpc.pb.go
+./data_model.pb.go
+./gemini.pb.go
+./resources.pb.go
+./service.pb.go
+./service_grpc.pb.go

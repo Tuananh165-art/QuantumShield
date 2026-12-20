@@ -1,0 +1,14 @@
+global:
+  image:
+    repository: REPLACE_WITH_PRIVATE_ECR_ARGOCD_IMAGE_REPOSITORY
+    tag: v3.6.4
+  networkPolicy:
+    create: false
+
+dex:
+  enabled: false
+
+redis:
+  image:
+    repository: REPLACE_WITH_PRIVATE_ECR_REDIS_IMAGE_REPOSITORY
+    tag: 8.6.4-alpine

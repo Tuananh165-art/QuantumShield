@@ -1,0 +1,8 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: reject-unauthorized-networkpolicy-author}
+policies: [../../protect-network-policies.yaml]
+resources: [resources.yaml]
+userinfo: user-info.yaml
+results:
+  - {isValidatingPolicy: true, policy: protect-network-policies, resources: [attempted-policy], kind: NetworkPolicy, result: fail}

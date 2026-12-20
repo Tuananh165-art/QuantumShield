@@ -74,6 +74,7 @@ spec:
           ports:
           - containerPort: 8080
           readinessProbe:
+            timeoutSeconds: 3
             initialDelaySeconds: 10
             httpGet:
               path: "/_healthz"
@@ -82,6 +83,8 @@ spec:
               - name: "Cookie"
                 value: "shop_session-id=x-readiness-probe"
           livenessProbe:
+            timeoutSeconds: 3
+            failureThreshold: 5
             initialDelaySeconds: 10
             httpGet:
               path: "/_healthz"

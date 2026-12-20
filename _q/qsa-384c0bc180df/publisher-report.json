@@ -1,0 +1,163 @@
+{
+    "region":  "us-east-1",
+    "account":  "123456789012",
+    "findings":  {
+                     "ai-agent-orchestrator":  {
+                                                   "LOW":  0,
+                                                   "CRITICAL":  0,
+                                                   "MEDIUM":  0,
+                                                   "HIGH":  0
+                                               },
+                     "argocd":  {
+                                    "LOW":  0,
+                                    "CRITICAL":  0,
+                                    "MEDIUM":  0,
+                                    "HIGH":  0
+                                },
+                     "cartservice":  {
+                                         "LOW":  0,
+                                         "CRITICAL":  0,
+                                         "MEDIUM":  0,
+                                         "HIGH":  0
+                                     },
+                     "checkoutservice":  {
+                                             "LOW":  0,
+                                             "CRITICAL":  0,
+                                             "MEDIUM":  0,
+                                             "HIGH":  0
+                                         },
+                     "cloudflared":  {
+                                         "LOW":  0,
+                                         "CRITICAL":  0,
+                                         "MEDIUM":  0,
+                                         "HIGH":  0
+                                     },
+                     "currencyservice":  {
+                                             "LOW":  0,
+                                             "CRITICAL":  0,
+                                             "MEDIUM":  0,
+                                             "HIGH":  0
+                                         },
+                     "emailservice":  {
+                                          "LOW":  0,
+                                          "CRITICAL":  0,
+                                          "MEDIUM":  0,
+                                          "HIGH":  0
+                                      },
+                     "frontend":  {
+                                      "LOW":  0,
+                                      "CRITICAL":  0,
+                                      "MEDIUM":  0,
+                                      "HIGH":  0
+                                  },
+                     "grafana":  {
+                                     "LOW":  0,
+                                     "CRITICAL":  0,
+                                     "MEDIUM":  0,
+                                     "HIGH":  0
+                                 },
+                     "paymentservice":  {
+                                            "LOW":  0,
+                                            "CRITICAL":  0,
+                                            "MEDIUM":  0,
+                                            "HIGH":  0
+                                        },
+                     "productcatalogservice":  {
+                                                   "LOW":  0,
+                                                   "CRITICAL":  0,
+                                                   "MEDIUM":  0,
+                                                   "HIGH":  0
+                                               },
+                     "prometheus":  {
+                                        "LOW":  0,
+                                        "CRITICAL":  0,
+                                        "MEDIUM":  0,
+                                        "HIGH":  0
+                                    },
+                     "recommendationservice":  {
+                                                   "LOW":  0,
+                                                   "CRITICAL":  0,
+                                                   "MEDIUM":  0,
+                                                   "HIGH":  0
+                                               },
+                     "redis":  {
+                                   "LOW":  0,
+                                   "CRITICAL":  0,
+                                   "MEDIUM":  0,
+                                   "HIGH":  0
+                               },
+                     "shippingservice":  {
+                                             "LOW":  0,
+                                             "CRITICAL":  0,
+                                             "MEDIUM":  0,
+                                             "HIGH":  0
+                                         },
+                     "kyverno/background-controller":  {
+                                                           "LOW":  0,
+                                                           "CRITICAL":  0,
+                                                           "MEDIUM":  0,
+                                                           "HIGH":  0
+                                                       },
+                     "kyverno/cleanup-controller":  {
+                                                        "LOW":  0,
+                                                        "CRITICAL":  0,
+                                                        "MEDIUM":  0,
+                                                        "HIGH":  0
+                                                    },
+                     "kyverno/kyverno":  {
+                                             "LOW":  0,
+                                             "CRITICAL":  0,
+                                             "MEDIUM":  0,
+                                             "HIGH":  0
+                                         },
+                     "kyverno/kyverno-cli":  {
+                                                 "LOW":  0,
+                                                 "CRITICAL":  0,
+                                                 "MEDIUM":  0,
+                                                 "HIGH":  0
+                                             },
+                     "kyverno/kyvernopre":  {
+                                                "LOW":  0,
+                                                "CRITICAL":  0,
+                                                "MEDIUM":  0,
+                                                "HIGH":  0
+                                            },
+                     "kyverno/readiness-checker":  {
+                                                       "LOW":  0,
+                                                       "CRITICAL":  0,
+                                                       "MEDIUM":  0,
+                                                       "HIGH":  0
+                                                   },
+                     "kyverno/reports-controller":  {
+                                                        "LOW":  0,
+                                                        "CRITICAL":  0,
+                                                        "MEDIUM":  0,
+                                                        "HIGH":  0
+                                                    }
+                 },
+    "tag":  "qs-20261212203233-1234567-12345678",
+    "images":  {
+                   "ai-agent-orchestrator":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/ai-agent-orchestrator@sha256:ea26efab803dbc960aa60bd53464e0fab8fe5c67bfe4452cf55c00be27cd060c",
+                   "argocd":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/argocd@sha256:2c94c18e8404a2466e8438cc5cb1edaa57d9da1b8be47a7f54df928ca3ed560d",
+                   "cartservice":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/cartservice@sha256:90cc2446c2ed25bd142b03dd85f609362426837f32519b1d61a657201f845443",
+                   "checkoutservice":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/checkoutservice@sha256:a8942a8de524ed22c35f90aa9f11a2d958f2b14c51d16699128bb723c16efd97",
+                   "cloudflared":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/cloudflared@sha256:fc8932c70118a71ec5bea4af7733dd1c2087442469a532d599a5fdaf076ab8a0",
+                   "currencyservice":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/currencyservice@sha256:2a6c4d7dac23ca1974df03cc84289477be6da06e88a2d07156270c42b8f45eca",
+                   "emailservice":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/emailservice@sha256:96f4b698ce55779d9a566baafa1d50752c46c0dedcb3040289c5a9c4ec6ade0f",
+                   "frontend":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/frontend@sha256:1cf387c012cd2d02f1923e589f86df4a4802427057dbc90f47b87f04d29d54bc",
+                   "grafana":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/grafana@sha256:cace491b69555e8d0f77747d47ae54e31ce4cc322fe51a7bdcf64402f3676ebf",
+                   "paymentservice":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/paymentservice@sha256:6f87b9077c22e35752d3db3831275970a66fcc3b7e174069e47fa170dedc9263",
+                   "productcatalogservice":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/productcatalogservice@sha256:cc3194b34da0b8bde51f113c811969c7bcf7e44d842619e8d5124d5b11d1710b",
+                   "prometheus":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/prometheus@sha256:1809f7cd0c75acf34f56d8c19782b99c6b5fcd14128a3cc79aca38a4f94af3ff",
+                   "recommendationservice":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/recommendationservice@sha256:a0bda13d0e113b5c4ba434adacd0bd4eccc821c76fa026244b15d5b2444ebcc7",
+                   "redis":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/redis@sha256:34fb46c847bb9df96e5205a39d382f648a6e8dce1e014cd85b4ca6a88d88ed03",
+                   "shippingservice":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/shippingservice@sha256:cf6d3c921ec4ea1283378142045b9bc1fac64b03caede0e1f1b3d62e283d6d95",
+                   "kyverno/background-controller":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/kyverno/background-controller@sha256:ab3bdade7b9af9d5f0f09012aef7e2f445f4601f9c03cb3a663b3e062491ae9f",
+                   "kyverno/cleanup-controller":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/kyverno/cleanup-controller@sha256:f3f61d0ac5fa485fd5a4cf2ae9731b2be7d3104605c61da519208b14edffc4b3",
+                   "kyverno/kyverno":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/kyverno/kyverno@sha256:30169a48accde1d6bc54484d0b3068e22e8eeadc0c9e8143e5176224fa930a05",
+                   "kyverno/kyverno-cli":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/kyverno/kyverno-cli@sha256:c4af6c1ac8235c11d09562fe9a7519002c4fc90d15fe1ddd4d5f5efa07922dad",
+                   "kyverno/kyvernopre":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/kyverno/kyvernopre@sha256:b089de0623d85ac68d5625805932dab6bdf7b02dbf62554e18920c9bb9b4d5ab",
+                   "kyverno/readiness-checker":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/kyverno/readiness-checker@sha256:e45bbed7b1390f1a3f67fc12f70fd038fed353af1ae821223080baa1e76719be",
+                   "kyverno/reports-controller":  "123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/kyverno/reports-controller@sha256:40e7df5c92e42e684e2abab7bc7e384ad7c5a0072d3d35d693b345403d3b80b0"
+               }
+}

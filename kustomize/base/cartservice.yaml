@@ -57,10 +57,13 @@ spec:
             cpu: 300m
             memory: 128Mi
         readinessProbe:
+          timeoutSeconds: 3
           initialDelaySeconds: 15
           grpc:
             port: 7070
         livenessProbe:
+          timeoutSeconds: 3
+          failureThreshold: 5
           initialDelaySeconds: 15
           periodSeconds: 10
           grpc:
@@ -119,10 +122,13 @@ spec:
         ports:
         - containerPort: 6379
         readinessProbe:
+          timeoutSeconds: 3
           periodSeconds: 5
           tcpSocket:
             port: 6379
         livenessProbe:
+          timeoutSeconds: 3
+          failureThreshold: 5
           periodSeconds: 5
           tcpSocket:
             port: 6379

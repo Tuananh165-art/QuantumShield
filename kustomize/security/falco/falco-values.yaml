@@ -1,0 +1,22 @@
+image:
+  tag: "0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e"
+
+driver:
+  kind: modern_ebpf
+  modernEbpf:
+    leastPrivileged: true
+  loader:
+    enabled: false
+
+falcoctl:
+  image:
+    tag: "0.14.3@sha256:2230fb4802aafe09455b58d38f8f1faedd8f09f042e9a18fffd397e63488c023"
+
+falco:
+  http_output:
+    enabled: true
+    url: http://falcosidekick.falco.svc:2801
+  json_output: true
+  json_include_output_fields_property: true
+
+customRules: {}

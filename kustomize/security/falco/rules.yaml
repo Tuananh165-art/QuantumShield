@@ -1,0 +1,49 @@
+- macro: quantumshield_canary
+  condition: container.id != host and k8s.ns.name = boutique and k8s.pod.name = quantumshield-canary
+
+- macro: quantumshield_paymentservice
+  condition: container.id != host and k8s.ns.name = boutique and k8s.pod.label.app = paymentservice
+
+- rule: QuantumShield synthetic marker opened
+  desc: The dedicated canary read its public ConfigMap marker.
+  condition: quantumshield_canary and evt.type in (open, openat, openat2) and evt.is_open_read = true and fd.name = /app/.env.backup
+  output: "Canary marker opened (namespace=%k8s.ns.name pod=%k8s.pod.name uid=%k8s.pod.uid)"
+  priority: WARNING
+  source: syscall
+  tags: [quantumshield, canary]
+
+- rule: QuantumShield payment honey-secret opened
+  desc: A process in paymentservice read the inert honey-secret marker.
+  condition: quantumshield_paymentservice and evt.type in (open, openat, openat2) and evt.is_open_read = true and fd.name = /usr/src/app/.env.backup
+  output: "Payment honey-secret accessed (namespace=%k8s.ns.name pod=%k8s.pod.name uid=%k8s.pod.uid)"
+  priority: WARNING
+  source: syscall
+  tags: [quantumshield, honey-secret]
+
+- rule: QuantumShield payment credential read or suspicious process
+  desc: A process in paymentservice read a sensitive credential path or started an unexpected shell/network utility.
+  condition: >-
+    quantumshield_paymentservice and (
+    (evt.type in (open, openat, openat2) and evt.is_open_read = true and
+    fd.name in (/var/run/secrets/kubernetes.io/serviceaccount/token,
+    /root/.aws/credentials, /home/app/.aws/credentials,
+    /root/.ssh/id_rsa, /home/app/.ssh/id_rsa,
+    /root/.ssh/id_ed25519, /home/app/.ssh/id_ed25519,
+    /root/.kube/config, /home/app/.kube/config)) or
+    (evt.type in (execve, execveat) and evt.res = SUCCESS and
+    proc.name in (sh, bash, dash, ash, curl, wget, nc, ncat, socat, python, perl)))
+  output: "Unexpected credential read or process in paymentservice (namespace=%k8s.ns.name pod=%k8s.pod.name uid=%k8s.pod.uid)"
+  priority: WARNING
+  source: syscall
+  tags: [quantumshield, credential_access, process]
+
+- rule: QuantumShield payment uncommon outbound connection
+  desc: A paymentservice process connected to a non-baseline remote port; tune the allowlist against observed CNI flows.
+  condition: >-
+    quantumshield_paymentservice and evt.type = connect and fd.typechar in (4, 6) and
+    (evt.rawres >= 0 or evt.res = EINPROGRESS) and
+    fd.rport not in (53, 80, 443, 50051, 50052, 50053)
+  output: "Paymentservice connected on an uncommon remote port (namespace=%k8s.ns.name pod=%k8s.pod.name uid=%k8s.pod.uid)"
+  priority: WARNING
+  source: syscall
+  tags: [quantumshield, network, uncommon_egress]

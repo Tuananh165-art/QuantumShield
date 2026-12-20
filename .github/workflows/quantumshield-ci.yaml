@@ -1,0 +1,187 @@
+name: QuantumShield PR checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: quantumshield-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      TRIVY: ghcr.io/aquasecurity/trivy:0.61.1@sha256:91bcccab7cb503127b0d792db7c652c4e556c9ff30eeb0908b6ae1980d7727ad
+      SEMGREP: semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8
+      FALCO: falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: {persist-credentials: false}
+      - name: Prepare security report directory
+        run: mkdir -p "$RUNNER_TEMP/quantumshield-reports"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with: {python-version: '3.14.7'}
+      - uses: astral-sh/setup-uv@c7f87aa956e4c323abf06d5dec078e358f6b4d04 # v6.0.0
+        with: {version: '0.11.13', enable-cache: false}
+      - name: Set up policy tests and signing tools
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with: {cosign-release: v3.1.6}
+      - id: secret
+        name: 1. Detect secrets in the checked-out tree
+        run: docker run --rm -v "$PWD:/src:ro" ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f dir --redact /src
+      - id: lint
+        name: 2. Lint workflows, verify security contracts and run local fixtures
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 .github/workflows/ci-pr.yaml .github/workflows/ci-main.yaml .github/workflows/helm-chart-ci.yaml .github/workflows/kubevious-manifests-ci.yaml .github/workflows/kustomize-build-ci.yaml .github/workflows/quantumshield-ci.yaml .github/workflows/quantumshield-aws-foundation-audit.yaml .github/workflows/quantumshield-cni-ci.yaml .github/workflows/dast-pqc-verify.yaml .github/workflows/terraform-validate-ci.yaml
+          uv run --project src/ai-agent-orchestrator --locked --extra dev python -m unittest discover -s security/tests
+          docker run --rm --network none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --mount "type=bind,source=$PWD/kustomize/security/falco/rules.yaml,target=/tmp/quantumshield-rules.yaml,readonly" \
+            "$FALCO" /usr/bin/falco --validate /tmp/quantumshield-rules.yaml
+          bash -n scripts/lib/aws-finops.sh scripts/aws-start.sh scripts/aws-stop.sh
+          pwsh -NoLogo -NoProfile -File scripts/test-local-context.ps1
+          pwsh -NoLogo -NoProfile -File scripts/test-build-local-images.ps1
+          pwsh -NoLogo -NoProfile -File scripts/test-local-cluster-bootstrap.ps1
+          pwsh -NoLogo -NoProfile -File scripts/test-local-cni-enforcement.ps1 -SelfTest
+          pwsh -NoLogo -NoProfile -File scripts/test-probe-quarantine.ps1
+          pwsh -NoLogo -NoProfile -File scripts/test-demo-replay.ps1
+          pwsh -NoLogo -NoProfile -File scripts/test-probe-pqc-handshake.ps1
+          pwsh -NoLogo -NoProfile -File scripts/test-render-aws-forensics-egress.ps1
+          pwsh -NoLogo -NoProfile -File scripts/check-aws-cni-strict.ps1 -SelfTest
+          pwsh -NoLogo -NoProfile -File scripts/test-aws-cni-strict.ps1
+          pwsh -NoLogo -NoProfile -File scripts/test-publish-aws-ecr-images.ps1
+          pwsh -NoLogo -NoProfile -File scripts/new-qshield-local-secrets.ps1 -SelfTest
+          pwsh -NoLogo -NoProfile -File scripts/test-validate-all-local.ps1
+      - id: unit
+        name: 3. Run orchestrator tests from the committed lock
+        working-directory: src/ai-agent-orchestrator
+        run: |
+          uv export --locked --no-dev --no-emit-project --format requirements.txt --output-file "$RUNNER_TEMP/requirements.lock"
+          tail -n +3 "$RUNNER_TEMP/requirements.lock" > "$RUNNER_TEMP/requirements.body"
+          tail -n +3 requirements.lock > "$RUNNER_TEMP/requirements.committed"
+          diff -u "$RUNNER_TEMP/requirements.committed" "$RUNNER_TEMP/requirements.body"
+          uv run --locked --extra dev pytest
+      - id: sast
+        name: 4. Test rules and reject weak Go cryptography
+        run: |
+          semgrep_test_status=0
+          semgrep_scan_status=0
+          docker run --rm -v "$PWD:/src:ro" -w /src "$SEMGREP" semgrep --metrics=off --test --config security/semgrep/weak-crypto.yaml security/semgrep/tests/ || semgrep_test_status=$?
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" -w /src "$SEMGREP" semgrep scan --metrics=off --error --strict --sarif --sarif-output=/reports/semgrep.sarif --config security/semgrep/weak-crypto.yaml src/ || semgrep_scan_status=$?
+          if [ "$semgrep_test_status" -ne 0 ] || [ "$semgrep_scan_status" -ne 0 ]; then exit 1; fi
+      - id: sca
+        name: 5. Reject high or critical dependency vulnerabilities
+        run: docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format sarif --output /reports/trivy-source.sarif /src/src
+      - id: iac
+        name: 6. Test admission and scan the rendered deployment and IaC
+        run: |
+          kyverno_dir="$RUNNER_TEMP/kyverno"
+          kyverno_asset=kyverno-cli_v1.20.0_linux_x86_64.tar.gz
+          mkdir -p "$kyverno_dir/bin"
+          cd "$kyverno_dir"
+          curl --fail --location --silent --show-error \
+            https://github.com/kyverno/kyverno/releases/download/v1.20.0/checksums.txt \
+            --output checksums.txt
+          printf '%s  %s\n' \
+            b33755669f3337ff7d172f45382b55f0a96f39c87cf66c7f18274ef5cc414292 checksums.txt \
+            | sha256sum --check --status
+          grep -E "^[0-9a-f]{64}  ${kyverno_asset}$" checksums.txt > kyverno.sha256
+          test "$(wc -l < kyverno.sha256)" -eq 1
+          curl --fail --location --silent --show-error \
+            "https://github.com/kyverno/kyverno/releases/download/v1.20.0/${kyverno_asset}" \
+            --output "$kyverno_asset"
+          sha256sum --check kyverno.sha256
+          tar -xzf "$kyverno_asset" -C "$kyverno_dir/bin" kyverno
+          cd "$GITHUB_WORKSPACE"
+          "$kyverno_dir/bin/kyverno" test kustomize/security/kyverno/tests
+          uv run --project src/ai-agent-orchestrator --locked --extra dev python kustomize/test_quantumshield_render.py
+          uv run --project src/ai-agent-orchestrator --locked --extra dev python kustomize/security/monitoring/test_monitoring.py
+          uv run --project src/ai-agent-orchestrator --locked --extra dev python kustomize/overlays/onprem/test_overlay.py
+          uv run --project src/ai-agent-orchestrator --locked --extra dev python kustomize/overlays/onprem/test_security_ops.py
+          uv run --project src/ai-agent-orchestrator --locked --extra dev python kustomize/overlays/onprem-cloudflare/test_cloudflared.py
+          uv run --project src/ai-agent-orchestrator --locked --extra dev python kustomize/components/test_minio_worm.py
+          uv run --project src/ai-agent-orchestrator --locked --extra dev python kustomize/components/test_pqc_nginx.py
+          uv run --project src/ai-agent-orchestrator --locked --extra dev python kustomize/components/test_ambient_pqc.py
+          uv run --project src/ai-agent-orchestrator --locked --extra dev python kustomize/components/test_aws_overlay.py
+          uv run --project src/ai-agent-orchestrator --locked --extra dev python kustomize/overlays/aws-cloudflare/test_aws_cloudflare_overlay.py
+          mkdir -p "$RUNNER_TEMP/rendered"
+          kubectl kustomize kustomize/overlays/onprem > "$RUNNER_TEMP/rendered/onprem.yaml"
+          kubectl kustomize kustomize/overlays/pqc-nginx > "$RUNNER_TEMP/rendered/pqc-nginx.yaml"
+          kubectl kustomize kustomize/overlays/ambient-pqc-nginx > "$RUNNER_TEMP/rendered/ambient-pqc-nginx.yaml"
+          kubectl kustomize kustomize/overlays/onprem-cloudflare > "$RUNNER_TEMP/rendered/onprem-cloudflare.yaml"
+          kubectl kustomize kustomize/overlays/onprem-minio > "$RUNNER_TEMP/rendered/onprem-minio.yaml"
+          kubectl kustomize kustomize > "$RUNNER_TEMP/rendered/local-aggregate.yaml"
+          kubectl kustomize kustomize/overlays/aws > "$RUNNER_TEMP/rendered/aws.yaml"
+          kubectl kustomize kustomize/overlays/aws-cloudflare > "$RUNNER_TEMP/rendered/aws-cloudflare.yaml"
+          kubectl kustomize kustomize/overlays/security-ops > "$RUNNER_TEMP/rendered/security-ops.yaml"
+          kustomize_scan_status=0
+          terraform_scan_status=0
+          docker run --rm -v "$RUNNER_TEMP/rendered:/src:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" config --format sarif --output /reports/trivy-kustomize.sarif --severity HIGH,CRITICAL --exit-code 1 /src || kustomize_scan_status=$?
+          docker run --rm -v "$PWD/terraform:/src:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" config --format sarif --output /reports/trivy-terraform.sarif --severity HIGH,CRITICAL --exit-code 1 /src || terraform_scan_status=$?
+          if [ "$kustomize_scan_status" -ne 0 ] || [ "$terraform_scan_status" -ne 0 ]; then exit 1; fi
+      - id: image
+        name: 7. Build Go and orchestrator OCI images, scan and inventory their manifests
+        run: |
+          docker buildx create --name qs-pr --driver docker-container --use
+          mkdir -p "$RUNNER_TEMP/oci" evidence
+          go_inventory='[]'
+          for service in frontend checkoutservice productcatalogservice shippingservice; do
+            go_archive="$RUNNER_TEMP/oci/$service.tar"
+            docker buildx build --platform linux/amd64 --provenance=false \
+              --output "type=oci,dest=$go_archive,tar=true" "src/$service"
+            go_digest=$(tar -xOf "$go_archive" index.json | jq -er '.manifests | select(length == 1) | .[0].digest | select(test("^sha256:[a-f0-9]{64}$"))')
+            go_hash=${go_digest#sha256:}
+            go_actual=$(tar -xOf "$go_archive" "blobs/sha256/$go_hash" | sha256sum | cut -d ' ' -f1)
+            test "$go_actual" = "$go_hash"
+            docker run --rm -v "$go_archive:/image.tar:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format sarif --output "/reports/trivy-go-$service.sarif"
+            go_sbom="evidence/sbom-$service.cdx.json"
+            docker run --rm -v "$go_archive:/image.tar:ro" -v "$PWD/evidence:/evidence" "$TRIVY" image --input /image.tar --format cyclonedx --output "/evidence/sbom-$service.cdx.json"
+            go_sbom_hash=$(sha256sum "$go_sbom" | cut -d ' ' -f1)
+            go_inventory=$(jq -cn --argjson images "$go_inventory" --arg service "$service" --arg digest "$go_hash" --arg sbom "$go_sbom_hash" '$images + [{service:$service,digest:{sha256:$digest},sbom:{sha256:$sbom}}]')
+          done
+          jq -n --arg repository "$GITHUB_REPOSITORY" --arg revision "$GITHUB_SHA" --argjson images "$go_inventory" '{schema:"quantumshield.go-image-inventory.v2",source:{repository:$repository,revision:$revision},images:$images}' > evidence/go-images.json
+          image_archive="$RUNNER_TEMP/oci/image.tar"
+          docker buildx build --platform linux/amd64 --provenance=false \
+            --output "type=oci,dest=$image_archive,tar=true" src/ai-agent-orchestrator
+          digest=$(tar -xOf "$image_archive" index.json | jq -er '.manifests | select(length == 1) | .[0].digest | select(test("^sha256:[a-f0-9]{64}$"))')
+          hash=${digest#sha256:}
+          actual=$(tar -xOf "$image_archive" "blobs/sha256/$hash" | sha256sum | cut -d ' ' -f1)
+          test "$actual" = "$hash"
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          docker run --rm -v "$image_archive:/image.tar:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format sarif --output /reports/trivy-image.sarif
+          docker run --rm -v "$image_archive:/image.tar:ro" "$TRIVY" image --input /image.tar --format cyclonedx > evidence/sbom.cdx.json
+          python security/image_evidence.py "$hash" evidence
+      - id: attest
+        name: 8. Sign and verify digest-bound PR evidence with an ephemeral key
+        run: |
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/pr-key.key"; unset COSIGN_PASSWORD' EXIT
+          COSIGN_PASSWORD=$(openssl rand -hex 32)
+          export COSIGN_PASSWORD
+          cosign generate-key-pair --output-key-prefix "$RUNNER_TEMP/pr-key"
+          cp "$RUNNER_TEMP/pr-key.pub" evidence/pr-key.pub
+          cosign sign-blob --yes --key "$RUNNER_TEMP/pr-key.key" \
+            --bundle evidence/statement.sigstore.json evidence/statement.json
+          cosign verify-blob --key evidence/pr-key.pub \
+            --bundle evidence/statement.sigstore.json evidence/statement.json
+          cosign sign-blob --yes --key "$RUNNER_TEMP/pr-key.key" \
+            --bundle evidence/go-images.sigstore.json evidence/go-images.json
+          cosign verify-blob --key evidence/pr-key.pub \
+            --bundle evidence/go-images.sigstore.json evidence/go-images.json
+          echo tamper > "$RUNNER_TEMP/tampered"
+          if cosign verify-blob --key evidence/pr-key.pub \
+            --bundle evidence/statement.sigstore.json "$RUNNER_TEMP/tampered"; then exit 1; fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: quantumshield-security-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/quantumshield-reports/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pr-evidence-orchestrator-sha256-${{ steps.image.outputs.hash }}
+          path: evidence/
+          if-no-files-found: error

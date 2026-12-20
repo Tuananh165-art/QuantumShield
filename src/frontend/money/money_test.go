@@ -22,13 +22,13 @@ import (
 	pb "github.com/GoogleCloudPlatform/microservices-demo/src/frontend/genproto"
 )
 
-func mmc(u int64, n int32, c string) pb.Money { return pb.Money{Units: u, Nanos: n, CurrencyCode: c} }
-func mm(u int64, n int32) pb.Money            { return mmc(u, n, "") }
+func mmc(u int64, n int32, c string) *pb.Money { return &pb.Money{Units: u, Nanos: n, CurrencyCode: c} }
+func mm(u int64, n int32) *pb.Money            { return mmc(u, n, "") }
 
 func TestIsValid(t *testing.T) {
 	tests := []struct {
 		name string
-		in   pb.Money
+		in   *pb.Money
 		want bool
 	}{
 		{"valid -/-", mm(-981273891273, -999999999), true},
@@ -49,10 +49,16 @@ func TestIsValid(t *testing.T) {
 	}
 }
 
+func TestIsValidRejectsNil(t *testing.T) {
+	if IsValid(nil) {
+		t.Fatal("nil money must be invalid")
+	}
+}
+
 func TestIsZero(t *testing.T) {
 	tests := []struct {
 		name string
-		in   pb.Money
+		in   *pb.Money
 		want bool
 	}{
 		{"zero", mm(0, 0), true},
@@ -73,7 +79,7 @@ func TestIsZero(t *testing.T) {
 func TestIsPositive(t *testing.T) {
 	tests := []struct {
 		name string
-		in   pb.Money
+		in   *pb.Money
 		want bool
 	}{
 		{"zero", mm(0, 0), false},
@@ -81,6 +87,7 @@ func TestIsPositive(t *testing.T) {
 		{"invalid (-/+)", mm(-1, +1), false},
 		{"negative (-/-)", mm(-1, -1), false},
 		{"invalid (+/-)", mm(+1, -1), false},
+		{"invalid positive nanos", mm(0, nanosMod), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -94,7 +101,7 @@ func TestIsPositive(t *testing.T) {
 func TestIsNegative(t *testing.T) {
 	tests := []struct {
 		name string
-		in   pb.Money
+		in   *pb.Money
 		want bool
 	}{
 		{"zero", mm(0, 0), false},
@@ -102,6 +109,7 @@ func TestIsNegative(t *testing.T) {
 		{"invalid (-/+)", mm(-1, +1), false},
 		{"negative (-/-)", mm(-1, -1), true},
 		{"invalid (+/-)", mm(+1, -1), false},
+		{"invalid negative nanos", mm(0, -nanosMod), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -114,8 +122,8 @@ func TestIsNegative(t *testing.T) {
 
 func TestAreSameCurrency(t *testing.T) {
 	type args struct {
-		l pb.Money
-		r pb.Money
+		l *pb.Money
+		r *pb.Money
 	}
 	tests := []struct {
 		name string
@@ -139,8 +147,8 @@ func TestAreSameCurrency(t *testing.T) {
 
 func TestAreEquals(t *testing.T) {
 	type args struct {
-		l pb.Money
-		r pb.Money
+		l *pb.Money
+		r *pb.Money
 	}
 	tests := []struct {
 		name string
@@ -165,8 +173,8 @@ func TestAreEquals(t *testing.T) {
 func TestNegate(t *testing.T) {
 	tests := []struct {
 		name string
-		in   pb.Money
-		want pb.Money
+		in   *pb.Money
+		want *pb.Money
 	}{
 		{"zero", mm(0, 0), mm(0, 0)},
 		{"negative", mm(-1, -200), mm(1, 200)},
@@ -201,13 +209,13 @@ func TestMust_panic(t *testing.T) {
 
 func TestSum(t *testing.T) {
 	type args struct {
-		l pb.Money
-		r pb.Money
+		l *pb.Money
+		r *pb.Money
 	}
 	tests := []struct {
 		name    string
 		args    args
-		want    pb.Money
+		want    *pb.Money
 		wantErr error
 	}{
 		{"0+0=0", args{mm(0, 0), mm(0, 0)}, mm(0, 0), nil},
@@ -241,5 +249,33 @@ func TestSum(t *testing.T) {
 				t.Errorf("Sum([%v],[%v]) = %v, want %v", tt.args.l, tt.args.r, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestSumRejectsNil(t *testing.T) {
+	got, err := Sum(nil, mm(1, 0))
+	if err != ErrInvalidValue {
+		t.Fatalf("Sum(nil, money) error = %v, want %v", err, ErrInvalidValue)
+	}
+	if !AreEquals(got, mm(0, 0)) {
+		t.Fatalf("Sum(nil, money) result = %v, want zero value", got)
+	}
+}
+
+func TestMultiplySlowRejectsNil(t *testing.T) {
+	defer func() {
+		if got := recover(); got != ErrInvalidValue {
+			t.Fatalf("MultiplySlow(nil, 1) panic = %v, want %v", got, ErrInvalidValue)
+		}
+	}()
+	MultiplySlow(nil, 1)
+}
+
+func TestMultiplySlowReturnsIndependentMoney(t *testing.T) {
+	input := mmc(2, 3, "USD")
+	got := MultiplySlow(input, 1)
+	input.Units = 99
+	if got.GetUnits() != 2 || got.GetNanos() != 3 || got.GetCurrencyCode() != "USD" {
+		t.Fatalf("MultiplySlow result changed with input: %v", got)
 	}
 }

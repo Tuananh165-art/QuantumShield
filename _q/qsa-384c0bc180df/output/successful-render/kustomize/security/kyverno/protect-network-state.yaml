@@ -1,0 +1,47 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: protect-network-state
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ['']
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  matchConditions:
+    - name: boutique-pods
+      expression: object.metadata.namespace == 'boutique'
+  variables:
+    - name: state
+      expression: object.metadata.?labels[?'quantumshield.io/network-state'].orValue('')
+    - name: labels
+      expression: object.metadata.?labels.orValue({})
+    - name: oldLabels
+      expression: >-
+        oldObject == null ? {} : oldObject.metadata.?labels.orValue({})
+    - name: oldState
+      expression: variables.oldLabels[?'quantumshield.io/network-state'].orValue('')
+  validations:
+    - expression: >-
+        request.operation == 'CREATE' ? variables.state == 'active' :
+        request.userInfo.username == 'system:serviceaccount:security-ops:containment-mcp' ?
+        (variables.oldLabels[?'app'].orValue('') == 'paymentservice' &&
+        ((variables.oldState == 'active' && variables.state == 'quarantined') ||
+        (variables.oldState == 'quarantined' && variables.state == 'active')) &&
+        object.spec == oldObject.spec &&
+        object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
+        object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]) &&
+        object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]) &&
+        variables.labels.size() == variables.oldLabels.size() &&
+        variables.labels.all(k, k == 'quantumshield.io/network-state' || variables.labels[k] == variables.oldLabels[k]) &&
+        variables.oldLabels.all(k, k == 'quantumshield.io/network-state' || variables.oldLabels[k] == variables.labels[k])) :
+        variables.state == variables.oldState
+      message: "New Pods must be active. containment-mcp may only toggle paymentservice network state without changing other Pod fields."
+    - expression: "!object.spec.?hostNetwork.orValue(false)"
+      message: Boutique Pods require the CNI network namespace.

@@ -1,0 +1,6 @@
+./catalog_loader.go
+./product_catalog.go
+./server.go
+./signals_other.go
+./product_catalog_test.go
+./server_test.go

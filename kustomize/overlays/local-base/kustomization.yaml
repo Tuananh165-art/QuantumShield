@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../onprem
+  - ../security-ops
+  - ../../security/monitoring
+  - cilium-alert-egress.yaml
+  - cilium-kube-api.yaml
+  - kind-qshield-pv.yaml
+patches:
+  - path: orchestrator-local-volume-patch.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: ai-agent-orchestrator
+      namespace: security-ops
+  - path: kind-qshield-pvc-patch.yaml
+    target:
+      version: v1
+      kind: PersistentVolumeClaim
+      name: orchestrator-data
+      namespace: security-ops

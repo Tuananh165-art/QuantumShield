@@ -1,0 +1,7 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: attempted-policy, namespace: boutique}
+spec:
+  podSelector:
+    matchLabels: {quantumshield.io/network-state: active}
+  policyTypes: [Ingress]

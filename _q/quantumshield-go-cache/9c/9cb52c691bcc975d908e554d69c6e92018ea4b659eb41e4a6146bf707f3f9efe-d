@@ -1,0 +1,4 @@
+./instance.go
+./lazy.go
+./refresh.go
+./static.go

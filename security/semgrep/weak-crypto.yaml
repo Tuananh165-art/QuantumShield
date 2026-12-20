@@ -1,0 +1,26 @@
+rules:
+  - id: go-legacy-tls-minimum
+    languages: [go]
+    severity: ERROR
+    message: Set the TLS minimum to TLS 1.2 or newer.
+    pattern-either:
+      - pattern: 'tls.Config{..., MinVersion: tls.VersionTLS10, ...}'
+      - pattern: 'tls.Config{..., MinVersion: tls.VersionTLS11, ...}'
+      - pattern: '$CFG.MinVersion = tls.VersionTLS10'
+      - pattern: '$CFG.MinVersion = tls.VersionTLS11'
+  - id: go-tls-skip-certificate-verification
+    languages: [go]
+    severity: ERROR
+    message: Do not disable TLS certificate verification.
+    pattern-either:
+      - pattern: 'tls.Config{..., InsecureSkipVerify: true, ...}'
+      - pattern: '$CFG.InsecureSkipVerify = true'
+  - id: go-legacy-hash
+    languages: [go]
+    severity: ERROR
+    message: MD5 and SHA-1 are unsuitable for collision-resistant hashing. Use SHA-256 or stronger.
+    pattern-either:
+      - pattern: md5.Sum(...)
+      - pattern: md5.New()
+      - pattern: sha1.Sum(...)
+      - pattern: sha1.New()

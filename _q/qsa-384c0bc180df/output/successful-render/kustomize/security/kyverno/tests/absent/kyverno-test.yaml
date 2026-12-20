@@ -1,0 +1,8 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: missing-default-deny}
+policies: [../../require-networkpolicy.yaml]
+resources: [../resources.yaml]
+context: context.yaml
+results:
+  - {isValidatingPolicy: true, policy: require-networkpolicy, resources: [digest-pod], kind: Pod, result: fail}

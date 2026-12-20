@@ -1,0 +1,263 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../onprem
+  - ../security-ops
+  - ../../security/monitoring
+  - forensics-s3-egress.yaml
+  - coredns-upstream-egress.yaml
+  - ebs-csi-egress.yaml
+  - storageclass-gp3.yaml
+images:
+  - name: quantumshield/cartservice
+    newName: deliberately-broken.invalid/cartservice
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: quantumshield/checkoutservice
+    newName: replace-with-ecr-registry.invalid/quantumshield/checkoutservice
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: quantumshield/currencyservice
+    newName: replace-with-ecr-registry.invalid/quantumshield/currencyservice
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: quantumshield/emailservice
+    newName: replace-with-ecr-registry.invalid/quantumshield/emailservice
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: quantumshield/frontend
+    newName: replace-with-ecr-registry.invalid/quantumshield/frontend
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: quantumshield/paymentservice
+    newName: replace-with-ecr-registry.invalid/quantumshield/paymentservice
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: quantumshield/productcatalogservice
+    newName: replace-with-ecr-registry.invalid/quantumshield/productcatalogservice
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: quantumshield/recommendationservice
+    newName: replace-with-ecr-registry.invalid/quantumshield/recommendationservice
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: redis
+    newName: replace-with-ecr-registry.invalid/quantumshield/redis
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: quantumshield/shippingservice
+    newName: replace-with-ecr-registry.invalid/quantumshield/shippingservice
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: quantumshield/ai-agent-orchestrator
+    newName: replace-with-ecr-registry.invalid/quantumshield/ai-agent-orchestrator
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: grafana/grafana
+    newName: replace-with-ecr-registry.invalid/quantumshield/grafana
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: prom/prometheus
+    newName: replace-with-ecr-registry.invalid/quantumshield/prometheus
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: frontend
+      namespace: boutique
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: frontend
+        namespace: boutique
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - {name: SECURE_COOKIES, value: "true"}
+  - target:
+      version: v1
+      kind: ServiceAccount
+      name: forensics-mcp
+      namespace: security-ops
+    patch: |-
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: forensics-mcp
+        namespace: security-ops
+        annotations:
+          eks.amazonaws.com/role-arn: replace-with-forensics-irsa-role-arn
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: forensics-mcp
+      namespace: security-ops
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: forensics-mcp
+        namespace: security-ops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - {name: AWS_REGION, value: replace-with-foundation-region}
+                  - {name: AWS_STS_REGIONAL_ENDPOINTS, value: regional}
+                  - {name: QS_WORM_MODE, value: s3}
+                  - {name: QS_EVIDENCE_RETENTION_DAYS, value: replace-with-foundation-retention-days}
+                  - {name: QS_S3_BUCKET, value: replace-with-evidence-bucket-name}
+                  - {name: QS_S3_PREFIX, value: evidence/}
+                  - {name: QS_S3_KMS_KEY_ARN, value: replace-with-evidence-kms-key-arn}
+  - target:
+      version: v1
+      kind: PersistentVolumeClaim
+      name: orchestrator-data
+      namespace: security-ops
+    patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: orchestrator-data
+        namespace: security-ops
+      spec:
+        storageClassName: gp3
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      namespace: security-ops
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: ai-agent-orchestrator
+      namespace: security-ops
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: ai-agent-orchestrator
+        namespace: security-ops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - name: QS_ALLOW_SYNTHETIC_REPLAY
+                    value: "false"
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: ai-agent-orchestrator
+      namespace: security-ops
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: ai-agent-orchestrator
+        namespace: security-ops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - {name: QS_CLUSTER_ID, value: replace-with-eks-cluster-name}
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: k8s-mcp
+      namespace: security-ops
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: k8s-mcp
+        namespace: security-ops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - {name: QS_CLUSTER_ID, value: replace-with-eks-cluster-name}
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: forensics-mcp
+      namespace: security-ops
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: forensics-mcp
+        namespace: security-ops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - {name: QS_CLUSTER_ID, value: replace-with-eks-cluster-name}
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: containment-mcp
+      namespace: security-ops
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: containment-mcp
+        namespace: security-ops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - {name: QS_CLUSTER_ID, value: replace-with-eks-cluster-name}
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: ai-agent-orchestrator
+      namespace: security-ops
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: ai-agent-orchestrator
+        namespace: security-ops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - name: OTEL_SERVICE_NAME
+                    $patch: delete
+                  - name: OTEL_EXPORTER_OTLP_ENDPOINT
+                    $patch: delete
+              - name: otel-collector
+                $patch: delete
+  - target:
+      version: v1
+      kind: ConfigMap
+      name: qshield-otel-collector
+      namespace: security-ops
+    patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: qshield-otel-collector
+        namespace: security-ops
+      $patch: delete
+

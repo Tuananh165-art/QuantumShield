@@ -1,0 +1,23 @@
+image:
+  digest: sha256:e6bdad486680adc63dd2ace80f9d237bf9784ab9774b4e20e4eeb53b246668c6
+  variant: slim
+test:
+  image:
+    tag: "8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69"
+config:
+  runtime_defaults:
+    minimum_priority: warning
+ui:
+  enabled: false
+podLabels:
+  quantumshield.io/network-state: active
+secrets:
+  - qshield-falco-webhook-auth
+outputs:
+  webhook:
+    host: http://ai-agent-orchestrator.security-ops.svc:8080
+    endpoint: /webhook/falcosidekick
+    headers:
+      X-QuantumShield-Falco-Token:
+        files:
+          - /etc/falcosidekick/secrets/qshield-falco-webhook-auth/falco-forwarder-token

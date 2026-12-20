@@ -1,0 +1,263 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../onprem
+  - ../security-ops
+  - ../../security/monitoring
+  - forensics-s3-egress.yaml
+  - coredns-upstream-egress.yaml
+  - ebs-csi-egress.yaml
+  - storageclass-gp3.yaml
+images:
+  - name: quantumshield/cartservice
+    newName: 123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/cartservice
+    digest: sha256:90cc2446c2ed25bd142b03dd85f609362426837f32519b1d61a657201f845443
+  - name: quantumshield/checkoutservice
+    newName: 123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/checkoutservice
+    digest: sha256:a8942a8de524ed22c35f90aa9f11a2d958f2b14c51d16699128bb723c16efd97
+  - name: quantumshield/currencyservice
+    newName: 123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/currencyservice
+    digest: sha256:2a6c4d7dac23ca1974df03cc84289477be6da06e88a2d07156270c42b8f45eca
+  - name: quantumshield/emailservice
+    newName: 123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/emailservice
+    digest: sha256:96f4b698ce55779d9a566baafa1d50752c46c0dedcb3040289c5a9c4ec6ade0f
+  - name: quantumshield/frontend
+    newName: 123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/frontend
+    digest: sha256:1cf387c012cd2d02f1923e589f86df4a4802427057dbc90f47b87f04d29d54bc
+  - name: quantumshield/paymentservice
+    newName: 123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/paymentservice
+    digest: sha256:6f87b9077c22e35752d3db3831275970a66fcc3b7e174069e47fa170dedc9263
+  - name: quantumshield/productcatalogservice
+    newName: 123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/productcatalogservice
+    digest: sha256:cc3194b34da0b8bde51f113c811969c7bcf7e44d842619e8d5124d5b11d1710b
+  - name: quantumshield/recommendationservice
+    newName: 123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/recommendationservice
+    digest: sha256:a0bda13d0e113b5c4ba434adacd0bd4eccc821c76fa026244b15d5b2444ebcc7
+  - name: redis
+    newName: 123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/redis
+    digest: sha256:34fb46c847bb9df96e5205a39d382f648a6e8dce1e014cd85b4ca6a88d88ed03
+  - name: quantumshield/shippingservice
+    newName: 123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/shippingservice
+    digest: sha256:cf6d3c921ec4ea1283378142045b9bc1fac64b03caede0e1f1b3d62e283d6d95
+  - name: quantumshield/ai-agent-orchestrator
+    newName: 123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/ai-agent-orchestrator
+    digest: sha256:ea26efab803dbc960aa60bd53464e0fab8fe5c67bfe4452cf55c00be27cd060c
+  - name: grafana/grafana
+    newName: 123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/grafana
+    digest: sha256:cace491b69555e8d0f77747d47ae54e31ce4cc322fe51a7bdcf64402f3676ebf
+  - name: prom/prometheus
+    newName: 123456789012.dkr.ecr.us-east-1.amazonaws.com/quantumshield/prometheus
+    digest: sha256:1809f7cd0c75acf34f56d8c19782b99c6b5fcd14128a3cc79aca38a4f94af3ff
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: frontend
+      namespace: boutique
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: frontend
+        namespace: boutique
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - {name: SECURE_COOKIES, value: "true"}
+  - target:
+      version: v1
+      kind: ServiceAccount
+      name: forensics-mcp
+      namespace: security-ops
+    patch: |-
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: forensics-mcp
+        namespace: security-ops
+        annotations:
+          eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/qshield-forensics
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: forensics-mcp
+      namespace: security-ops
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: forensics-mcp
+        namespace: security-ops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - {name: AWS_REGION, value: us-east-1}
+                  - {name: AWS_STS_REGIONAL_ENDPOINTS, value: regional}
+                  - {name: QS_WORM_MODE, value: s3}
+                  - {name: QS_EVIDENCE_RETENTION_DAYS, value: 30}
+                  - {name: QS_S3_BUCKET, value: qshield-evidence-bucket}
+                  - {name: QS_S3_PREFIX, value: evidence/}
+                  - {name: QS_S3_KMS_KEY_ARN, value: arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000}
+  - target:
+      version: v1
+      kind: PersistentVolumeClaim
+      name: orchestrator-data
+      namespace: security-ops
+    patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: orchestrator-data
+        namespace: security-ops
+      spec:
+        storageClassName: gp3
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      namespace: security-ops
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: ai-agent-orchestrator
+      namespace: security-ops
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: ai-agent-orchestrator
+        namespace: security-ops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - name: QS_ALLOW_SYNTHETIC_REPLAY
+                    value: "false"
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: ai-agent-orchestrator
+      namespace: security-ops
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: ai-agent-orchestrator
+        namespace: security-ops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - {name: QS_CLUSTER_ID, value: qshield-test}
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: k8s-mcp
+      namespace: security-ops
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: k8s-mcp
+        namespace: security-ops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - {name: QS_CLUSTER_ID, value: qshield-test}
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: forensics-mcp
+      namespace: security-ops
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: forensics-mcp
+        namespace: security-ops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - {name: QS_CLUSTER_ID, value: qshield-test}
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: containment-mcp
+      namespace: security-ops
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: containment-mcp
+        namespace: security-ops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - {name: QS_CLUSTER_ID, value: qshield-test}
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: ai-agent-orchestrator
+      namespace: security-ops
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: ai-agent-orchestrator
+        namespace: security-ops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - name: OTEL_SERVICE_NAME
+                    $patch: delete
+                  - name: OTEL_EXPORTER_OTLP_ENDPOINT
+                    $patch: delete
+              - name: otel-collector
+                $patch: delete
+  - target:
+      version: v1
+      kind: ConfigMap
+      name: qshield-otel-collector
+      namespace: security-ops
+    patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: qshield-otel-collector
+        namespace: security-ops
+      $patch: delete
+

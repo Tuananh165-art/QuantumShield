@@ -1,0 +1,103 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: digest-pod
+  namespace: boutique
+  labels: {quantumshield.io/network-state: active}
+spec:
+  securityContext: {runAsNonRoot: true}
+  containers:
+    - name: app
+      image: alpine:3.24.1@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tag-only-pod
+  namespace: boutique
+  labels: {quantumshield.io/network-state: active}
+spec:
+  securityContext: {runAsNonRoot: true}
+  containers:
+    - name: app
+      image: alpine:3.24.1
+      securityContext: {runAsNonRoot: true}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: unsafe-init, namespace: boutique}
+spec:
+  securityContext: {runAsNonRoot: true}
+  containers:
+    - name: app
+      image: alpine:3.24.1@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
+  initContainers:
+    - name: init
+      image: alpine:latest
+      securityContext: {runAsUser: 0, privileged: true}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: system-pod, namespace: kube-system}
+spec:
+  containers:
+    - {name: app, image: alpine}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: bypass, namespace: boutique}
+spec:
+  selector: {app: paymentservice}
+  ports: [{port: 50051}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: active-service, namespace: boutique}
+spec:
+  selector: {app: paymentservice, quantumshield.io/network-state: active}
+  ports: [{port: 50051}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: admission-default-deny, namespace: boutique}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-active, namespace: boutique}
+spec:
+  podSelector:
+    matchLabels: {quantumshield.io/network-state: active}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: frontend}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: select-quarantined, namespace: boutique}
+spec:
+  podSelector:
+    matchLabels: {app: paymentservice}
+  policyTypes: [Ingress]
+  ingress: []
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: quarantined-delete
+  namespace: boutique
+  labels: {quantumshield.io/network-state: quarantined}
+spec:
+  containers: [{name: app, image: alpine:3.24.1}]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: active-delete
+  namespace: boutique
+  labels: {quantumshield.io/network-state: active}
+spec:
+  containers: [{name: app, image: alpine:3.24.1}]

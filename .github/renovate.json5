@@ -24,4 +24,12 @@
       'kustomize/base/**',
     ],
   },
+  packageRules: [
+    {
+      description: 'Pin and refresh application base image digests after CI review',
+      matchManagers: ['dockerfile'],
+      matchFileNames: ['src/**/Dockerfile'],
+      pinDigests: true,
+    },
+  ],
 }

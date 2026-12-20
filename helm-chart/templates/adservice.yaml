@@ -78,11 +78,14 @@ spec:
         resources:
           {{- toYaml .Values.adService.resources | nindent 10 }}
         readinessProbe:
+          timeoutSeconds: 3
           initialDelaySeconds: 20
           periodSeconds: 15
           grpc:
             port: 9555
         livenessProbe:
+          timeoutSeconds: 3
+          failureThreshold: 5
           initialDelaySeconds: 20
           periodSeconds: 15
           grpc:

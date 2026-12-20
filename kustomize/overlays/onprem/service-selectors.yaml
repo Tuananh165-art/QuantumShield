@@ -1,0 +1,3 @@
+- op: add
+  path: /spec/selector/quantumshield.io~1network-state
+  value: active

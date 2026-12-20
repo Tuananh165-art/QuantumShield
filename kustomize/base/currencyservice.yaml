@@ -53,9 +53,12 @@ spec:
         - name: DISABLE_PROFILER
           value: "1"
         readinessProbe:
+          timeoutSeconds: 3
           grpc:
             port: 7000
         livenessProbe:
+          timeoutSeconds: 3
+          failureThreshold: 5
           grpc:
             port: 7000
         resources:

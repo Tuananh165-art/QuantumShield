@@ -1,0 +1,17 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: quarantined-target-positive-control
+  namespace: qshield-cni-smoke
+spec:
+  podSelector:
+    matchLabels: {app: paymentservice, quantumshield.io/network-state: quarantined}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {app: qshield-packet-probe, quantumshield.io/network-state: active}}
+    ports: [{port: 15005, protocol: TCP}]
+  egress:
+  - to:
+    - podSelector: {matchLabels: {app: qshield-packet-probe, quantumshield.io/network-state: active}}
+    ports: [{port: 15005, protocol: TCP}]

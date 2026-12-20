@@ -1,0 +1,13 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: orchestrator-to-pqc-edge
+  namespace: security-ops
+spec:
+  podSelector: {matchLabels: {app: ai-agent-orchestrator}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: pqc-edge}}
+          podSelector: {matchLabels: {app: qshield-pqc-nginx}}
+      ports: [{protocol: TCP, port: 8443}]

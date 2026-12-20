@@ -32,9 +32,7 @@ TAG="${TAG:?TAG env variable must be specified}"
 REPO_PREFIX="${REPO_PREFIX:?REPO_PREFIX env variable must be specified e.g. us-central1-docker.pkg.dev\/online-boutique-ci\/microservices-demo}"
 PROJECT_ID="${PROJECT_ID:?PROJECT_ID env variable must be specified e.g. online-boutique-ci}"
 
-if [[ "$TAG" != v* ]]; then
-    fail "\$TAG must start with 'v', e.g. v0.1.0 (got: $TAG)"
-fi
+VERSION="$TAG" bash "${REPO_ROOT}/scripts/validate-release-inputs.sh"
 
 # ensure there are no uncommitted changes
 if [[ $(git status -s | wc -l) -gt 0 ]]; then
@@ -45,6 +43,10 @@ fi
 # make sure local source is up to date
 git checkout main
 git pull
+
+if git show-ref --verify --quiet "refs/tags/${TAG}" || git show-ref --verify --quiet "refs/heads/release/${TAG}" || git show-ref --verify --quiet "refs/remotes/origin/release/${TAG}"; then
+    fail "release ${TAG} already exists; choose a new version"
+fi
 
 # build and push images
 "${SCRIPT_DIR}"/make-docker-images.sh

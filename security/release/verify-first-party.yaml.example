@@ -1,0 +1,33 @@
+# Owner template only. Replace the image glob and publish the trusted public key before enabling.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-first-party-release
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ['']
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  matchConditions:
+    - name: supported-namespaces
+      expression: object.metadata.namespace in ['boutique', 'security-ops']
+  matchImageReferences:
+    - glob: "${OWNER_FIRST_PARTY_IMAGE_GLOB}"
+  validationConfigurations:
+    required: true
+    mutateDigest: false
+    verifyDigest: true
+  attestors:
+    - name: cosign
+      cosign:
+        key:
+          expression: resource.Get('v1', 'configmaps', 'security-ops', 'quantumshield-release-public-key').data.publicKey
+  validations:
+    - expression: images.containers.map(image, verifyImageSignatures(image, [attestors.cosign])).all(result, result > 0)
+      message: First-party images must verify against the owner-provided Cosign public key.

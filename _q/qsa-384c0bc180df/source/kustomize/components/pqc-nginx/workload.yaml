@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: qshield-pqc-nginx
+  namespace: pqc-edge
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: qshield-pqc-nginx}
+  template:
+    metadata:
+      labels: {app: qshield-pqc-nginx}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: nginx
+          image: quantumshield/pqc-nginx:local-v1
+          imagePullPolicy: Never
+          command: [nginx, -g, "daemon off;"]
+          ports: [{name: https, containerPort: 8443, protocol: TCP}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 250m, memory: 64Mi}
+          startupProbe: {httpGet: {path: /healthz, port: https, scheme: HTTPS}, periodSeconds: 2, failureThreshold: 30}
+          readinessProbe: {httpGet: {path: /healthz, port: https, scheme: HTTPS}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: https, scheme: HTTPS}, periodSeconds: 10}
+          volumeMounts:
+            - {name: config, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
+            - {name: tls, mountPath: /var/run/qshield-tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: config, configMap: {name: qshield-pqc-nginx}}
+        - {name: tls, secret: {secretName: qshield-pqc-tls, defaultMode: 0440}}
+        - {name: tmp, emptyDir: {sizeLimit: 16Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: qshield-pqc-nginx
+  namespace: pqc-edge
+spec:
+  type: ClusterIP
+  selector: {app: qshield-pqc-nginx}
+  ports: [{name: https, port: 8443, targetPort: https, protocol: TCP}]
