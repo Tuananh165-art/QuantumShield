@@ -26,6 +26,12 @@ def test_aws_overlay_overrides_onprem_never_pull_for_boutique_deployments():
     )
 
 
+def test_kyverno_application_uses_server_side_apply_for_large_crds():
+    application = yaml.safe_load((ROOT / "argocd/apps/kyverno.yaml").read_text(encoding="utf-8"))
+    options = application["spec"]["syncPolicy"]["syncOptions"]
+    assert "ServerSideApply=true" in options
+
+
 def test_aws_overlay_uses_eks_storage_and_an_explicit_image_digest_placeholder():
     rendered = subprocess.check_output(
         ["kubectl", "kustomize", str(ROOT / "kustomize/overlays/aws")], text=True
