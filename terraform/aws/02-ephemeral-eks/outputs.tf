@@ -12,6 +12,11 @@ output "argocd_ecr_role_arn" {
   value       = aws_iam_role.irsa["argocd_ecr"].arn
 }
 
+output "github_egress_proxy_private_ip" {
+  description = "Private IP for the Argo CD GitHub HTTPS proxy; null when github_egress_proxy_enabled is false."
+  value       = var.github_egress_proxy_enabled ? aws_instance.github_egress_proxy[0].private_ip : null
+}
+
 output "forensics_endpoint_interfaces" {
   description = "Endpoint identities and private interface data used to render scoped egress policies."
   value = {

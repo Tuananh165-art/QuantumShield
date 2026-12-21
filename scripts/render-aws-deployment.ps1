@@ -167,6 +167,7 @@ $foundation = Get-QsOutputValue $persistent 'foundation'
 $clusterName = [string](Get-QsOutputValue $ephemeral 'cluster_name')
 $forensicsRole = [string](Get-QsOutputValue $ephemeral 'forensics_role_arn')
 $argocdRole = [string](Get-QsOutputValue $ephemeral 'argocd_ecr_role_arn')
+$githubProxyIp = [string](Get-QsOutputValue $ephemeral 'github_egress_proxy_private_ip')
 $evidenceBucket = [string](Get-QsOutputValue $persistent 'evidence_bucket_name')
 $chartRepository = [string](Get-QsOutputValue $persistent 'kyverno_chart_repository_url')
 $region = [string]$foundation.region
@@ -187,6 +188,10 @@ foreach ($role in @($forensicsRole, $argocdRole)) {
 }
 if ($chartRepository -cnotmatch "\A${ExpectedAccountId}\.dkr\.ecr\.${region}\.amazonaws\.com/quantumshield/kyverno\z") {
     throw 'Terraform Kyverno chart repository does not match the publisher account and region.'
+}
+if ($githubProxyIp -cnotmatch '\A(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}\z' -or
+    $githubProxyIp -notmatch '\A10\.42\.') {
+    throw 'Terraform EKS output does not contain the private IPv4 address of an enabled GitHub egress proxy in the QuantumShield VPC.'
 }
 $registry = "$ExpectedAccountId.dkr.ecr.$region.amazonaws.com"
 $chartRepositoryBase = "$registry/quantumshield"
@@ -261,6 +266,9 @@ $argocdImage = Get-QsImageReference $report 'argocd' $ExpectedAccountId $region
 $redisImage = Get-QsImageReference $report 'redis' $ExpectedAccountId $region
 Set-QsFileLiteral $helmValues 'REPLACE_WITH_PRIVATE_ECR_ARGOCD_IMAGE_REPOSITORY' $argocdImage.Repository 1
 Set-QsFileLiteral $helmValues 'REPLACE_WITH_PRIVATE_ECR_REDIS_IMAGE_REPOSITORY' $redisImage.Repository 1
+Set-QsFileLiteral $helmValues 'REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP' $githubProxyIp 2
+$argocdEgress = Join-Path $stagePath 'argocd/apps/01-argocd-egress.yaml'
+Set-QsFileLiteral $argocdEgress 'REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP' $githubProxyIp 1
 
 $credentials = Join-Path $stagePath 'argocd/bootstrap/kyverno-ecr-credentials.yaml'
 $orchestratorImage = Get-QsImageReference $report 'ai-agent-orchestrator' $ExpectedAccountId $region

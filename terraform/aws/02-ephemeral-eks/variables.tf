@@ -88,6 +88,12 @@ variable "general_https_egress_cidrs" {
   }
 }
 
+variable "github_egress_proxy_enabled" {
+  description = "Create a small HTTPS CONNECT proxy in the worker VPC for Argo CD GitHub access. The proxy is allowlisted to GitHub domains and reachable only from the worker security group."
+  type        = bool
+  default     = false
+}
+
 variable "cloudflare_tunnel_egress_enabled" {
   description = "Enable narrowly-scoped worker UDP/7844 egress to Cloudflare's global Tunnel endpoints when deploying the optional AWS Cloudflare overlay."
   type        = bool

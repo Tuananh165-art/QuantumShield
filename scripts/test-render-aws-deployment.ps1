@@ -61,6 +61,7 @@ function global:terraform {
             cluster_name = @{ value = 'qshield-test' }
             forensics_role_arn = @{ value = "arn:aws:iam::${account}:role/qshield-forensics" }
             argocd_ecr_role_arn = @{ value = "arn:aws:iam::${account}:role/qshield-argocd-ecr" }
+            github_egress_proxy_private_ip = @{ value = '10.42.0.25' }
         }
     }
     $global:LASTEXITCODE = 0
@@ -119,6 +120,10 @@ try {
         ForEach-Object { [IO.File]::ReadAllText($_.FullName) }
     if (($generated -join "`n") -match 'REPLACE_WITH_|replace-with-ecr-registry[.]invalid|sha256:0{64}') {
         throw 'Renderer fixture output contains an unresolved deployment placeholder.'
+    }
+    if (($generated -join "`n") -notmatch 'http://10[.]42[.]0[.]25:3128' -or
+        ($generated -join "`n") -notmatch '10[.]42[.]0[.]25/32') {
+        throw 'Renderer fixture did not bind Argo CD repo-server and its NetworkPolicy to the GitHub proxy IP.'
     }
     $kubectl = Get-Command kubectl -ErrorAction Stop
     $renderedManifest = @(& $kubectl.Source kustomize (Join-Path $successOutput 'kustomize/overlays/aws') 2>&1)

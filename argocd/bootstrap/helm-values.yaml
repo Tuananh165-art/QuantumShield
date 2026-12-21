@@ -12,3 +12,12 @@ redis:
   image:
     repository: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/redis
     tag: 8.6.4-alpine
+
+repoServer:
+  env:
+    - name: HTTP_PROXY
+      value: http://REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP:3128
+    - name: HTTPS_PROXY
+      value: http://REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP:3128
+    - name: NO_PROXY
+      value: localhost,127.0.0.1,.svc,.cluster.local,.amazonaws.com

@@ -21,3 +21,6 @@ spec:
   - to:
     - ipBlock: {cidr: 0.0.0.0/0}
     ports: [{protocol: TCP, port: 443}]
+  - to:
+    - ipBlock: {cidr: REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP/32}
+    ports: [{protocol: TCP, port: 3128}]

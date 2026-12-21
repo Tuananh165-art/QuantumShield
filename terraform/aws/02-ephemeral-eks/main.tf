@@ -25,6 +25,11 @@ locals {
   ])
 }
 
+data "aws_ssm_parameter" "github_egress_proxy_ami" {
+  count = var.github_egress_proxy_enabled ? 1 : 0
+  name  = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+}
+
 resource "aws_iam_role" "cluster" {
   name = "${local.name}-cluster"
   assume_role_policy = jsonencode({
@@ -350,6 +355,87 @@ resource "aws_vpc_security_group_egress_rule" "private_endpoints" {
   to_port                      = 443
 }
 
+resource "aws_vpc_security_group_egress_rule" "github_proxy" {
+  count                        = var.github_egress_proxy_enabled ? 1 : 0
+  security_group_id            = aws_security_group.worker.id
+  referenced_security_group_id = aws_security_group.github_egress_proxy[0].id
+  ip_protocol                  = "tcp"
+  from_port                    = 3128
+  to_port                      = 3128
+  description                  = "Argo CD HTTPS proxy only"
+}
+
+resource "aws_security_group" "github_egress_proxy" {
+  count       = var.github_egress_proxy_enabled ? 1 : 0
+  name_prefix = "${local.name}-github-proxy-"
+  description = "GitHub HTTPS CONNECT proxy; reachable only from EKS worker security group"
+  vpc_id      = var.foundation.vpc_id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "github_proxy" {
+  count                        = var.github_egress_proxy_enabled ? 1 : 0
+  security_group_id            = aws_security_group.github_egress_proxy[0].id
+  referenced_security_group_id = aws_security_group.worker.id
+  ip_protocol                  = "tcp"
+  from_port                    = 3128
+  to_port                      = 3128
+  description                  = "Only EKS workers can use the GitHub proxy"
+}
+
+resource "aws_vpc_security_group_egress_rule" "github_proxy_https" {
+  count             = var.github_egress_proxy_enabled ? 1 : 0
+  security_group_id = aws_security_group.github_egress_proxy[0].id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  description       = "Upstream HTTPS for allowlisted GitHub CONNECT tunnels and initial package install"
+}
+
+resource "aws_instance" "github_egress_proxy" {
+  count                       = var.github_egress_proxy_enabled ? 1 : 0
+  ami                         = data.aws_ssm_parameter.github_egress_proxy_ami[0].value
+  instance_type               = "t3.micro"
+  subnet_id                   = var.foundation.subnet_ids[0]
+  vpc_security_group_ids      = [aws_security_group.github_egress_proxy[0].id]
+  associate_public_ip_address = true
+  user_data_replace_on_change = true
+  user_data                   = <<-USERDATA
+    #!/bin/bash
+    set -euo pipefail
+    dnf install -y squid
+    cat >/etc/squid/squid.conf <<'SQUID'
+    http_port 3128
+    acl CONNECT method CONNECT
+    acl SSL_ports port 443
+    acl github_domains dstdomain .github.com .githubusercontent.com
+    http_access deny !CONNECT
+    http_access deny !SSL_ports
+    http_access allow github_domains CONNECT
+    http_access deny all
+    cache deny all
+    access_log stdio:/var/log/squid/access.log
+    SQUID
+    systemctl enable --now squid
+  USERDATA
+
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
+
+  root_block_device {
+    encrypted   = true
+    volume_type = "gp3"
+    volume_size = 8
+  }
+
+  tags = {
+    Name = "${local.name}-github-egress-proxy"
+  }
+}
+
 resource "aws_launch_template" "worker" {
   name_prefix            = "${local.name}-worker-"
   vpc_security_group_ids = [aws_security_group.worker.id]
@@ -402,7 +488,7 @@ resource "aws_eks_node_group" "spot" {
   instance_types  = ["m7i-flex.large"]
   ami_type        = "AL2023_x86_64_STANDARD"
   scaling_config {
-    min_size     = 2  
+    min_size     = 2
     desired_size = 2
     max_size     = 3
   }
