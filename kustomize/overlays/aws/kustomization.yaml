@@ -282,4 +282,13 @@ patches:
         name: qshield-otel-collector
         namespace: security-ops
       $patch: delete
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      namespace: boutique
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
 

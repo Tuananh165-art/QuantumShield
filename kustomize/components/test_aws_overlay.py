@@ -9,6 +9,23 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_aws_overlay_overrides_onprem_never_pull_for_boutique_deployments():
+    rendered = subprocess.check_output(
+        ["kubectl", "kustomize", str(ROOT / "kustomize/overlays/aws")], text=True
+    )
+    resources = [item for item in yaml.safe_load_all(rendered) if item]
+    boutique = [
+        item for item in resources
+        if item.get("kind") == "Deployment" and item["metadata"].get("namespace") == "boutique"
+    ]
+    assert boutique
+    assert all(
+        container.get("imagePullPolicy") == "IfNotPresent"
+        for deployment in boutique
+        for container in deployment["spec"]["template"]["spec"]["containers"]
+    )
+
+
 def test_aws_overlay_uses_eks_storage_and_an_explicit_image_digest_placeholder():
     rendered = subprocess.check_output(
         ["kubectl", "kustomize", str(ROOT / "kustomize/overlays/aws")], text=True
