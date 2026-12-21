@@ -399,10 +399,10 @@ resource "aws_eks_node_group" "spot" {
   node_role_arn   = aws_iam_role.worker.arn
   subnet_ids      = var.foundation.subnet_ids
   capacity_type   = "SPOT"
-  instance_types  = ["t3a.large"]
+  instance_types  = ["m7i-flex.large"]
   ami_type        = "AL2023_x86_64_STANDARD"
   scaling_config {
-    min_size     = 2
+    min_size     = 2  
     desired_size = 2
     max_size     = 3
   }

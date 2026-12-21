@@ -1,6 +1,6 @@
 # QuantumShield: kiến trúc, PQC, AI Agent và AWS deployment runbook
 
-> Cập nhật: 2026-12-13. Tài liệu này mô tả source và Terraform hiện có, rồi hướng dẫn operator triển khai. AWS chưa được apply từ workspace này; nội dung dưới đây không phải bằng chứng một cluster AWS đã chạy.
+> Cập nhật: 2026-12-20. Operator đã chia sẻ log `terraform apply` của persistent root: **64 added, 0 changed, 0 destroyed**, kèm outputs cho VPC, evidence S3/KMS và 23 ECR image repositories. Đây là bằng chứng từ terminal log; AWS resources chưa được read-back độc lập trong phiên này. EKS chưa được tạo và chưa có bằng chứng runtime AWS.
 
 ## 1. Đánh giá hiện trạng: đã có gì và còn gate nào
 
@@ -8,9 +8,11 @@
 |---|---|---|
 | Microservices | Kustomize/Helm, Dockerfile và EKS manifests; local kind đang chạy các workload trong checkpoint. Profile on-prem chủ ý tắt quảng cáo và không deploy `adservice`. | AWS EKS chưa được tạo. Việc source build hoặc render manifest không chứng minh workload đã chạy trên AWS. |
 | AI Agent/MCP | Dịch vụ riêng `ai-agent-orchestrator`, LangGraph, dashboard/API approval, năm MCP server riêng, RBAC, privacy filter, ký receipt và containment có UID/resourceVersion guard. Local tests và mock/replay đã chạy. | LLM, GitHub và WORM adapter ban đầu là mock. AWS S3 Object Lock, provider-backed LLM/GitHub và EKS runtime chưa được kiểm chứng trực tiếp. |
-| PQC | Local NGINX handshake thử TLS 1.3 `X25519MLKEM768`, đồng thời xác nhận client chỉ cho X25519 bị từ chối. DFIR dùng ML-DSA-65 để ký manifest. | AWS overlay mặc định **không** gồm PQC NGINX hoặc Istio Ambient. Cloudflare Tunnel là overlay tùy chọn. Chưa có bằng chứng PQC end-to-end trên AWS. |
-| DevSecOps | Workflow CI 8 stage, Terraform validate workflow, image publisher, ECR scan gates, SBOM/CBOM, Cosign và Argo CD manifests đã có. Offline validator mới nhất: **65 PASS / 0 FAIL / 1 SKIP / 27 BLOCKED**. | Chưa có run GitHub Actions được xác nhận ở hosted runner; publisher/ECR, Terraform AWS, Argo sync và live admission/Falco trên AWS chưa chạy. |
-| Terraform/AWS | Hai Terraform root: `01-persistent` và `02-ephemeral-eks`; mock-provider tests **27/27** và **25/25**, validate/fmt pass. | Đây là kiểm tra mã và provider mock, không phải AWS plan/apply hay xác nhận giá/quota thực trong account. |
+| PQC | Local NGINX handshake thử TLS 1.3 `X25519MLKEM768`, đồng thời xác nhận client chỉ cho X25519 bị từ chối. DFIR dùng ML-DSA-65 để ký manifest. | AWS overlay mặc định có PQC NGINX với image ECR digest-pinned; chưa có Istio Ambient. Cloudflare Tunnel là overlay tùy chọn. Chưa có bằng chứng PQC end-to-end trên AWS. |
+| DevSecOps | Workflow CI 8 stage, Terraform validate workflow, publisher, ECR scan gates cho 23 image, SBOM/CBOM, Cosign và Argo CD manifests đã có. Dashboard giữ bản đồ stage và đọc workflow runs public từ GitHub Actions API; nếu API private/rate-limited/offline thì hiện trạng thái fallback. Offline validator checkpoint 2026-12-13: **65 PASS / 0 FAIL / 1 SKIP / 27 BLOCKED**. | Chưa có run GitHub Actions được xác nhận ở hosted runner; publisher/ECR, Terraform AWS, Argo sync và live admission/Falco trên AWS chưa chạy. Dashboard API path chưa được browser E2E xác nhận trong phiên này. |
+| Region/deploy inputs | AWS Settings screenshot and CLI confirm project `310649434686` in Sydney, `ap-southeast-2`. Operator log reports state backend initialized and persistent root applied: 64 added, 0 changed, 0 destroyed. Outputs report the evidence bucket, KMS key, VPC, two subnets and 23 ECR image repositories. | Direct post-apply AWS read-back, approved COMPLIANCE retention record, EKS add-on versions, EKS tfvars, local publisher prerequisites, quota/cost review, EKS plan/apply, image publication, GitOps and runtime acceptance remain. |
+
+**Kết luận triển khai:** persistent AWS foundation đã được operator apply theo terminal log với 64 resource tạo mới. Đây chưa phải sign-off cho toàn bộ AWS deployment: EKS chưa được tạo, image chưa được publish/scan trên ECR, và chưa có Argo sync hay AWS runtime proof cho PQC/AI. Terraform persistent root cũng không tự bootstrap secrets hoặc deploy workloads. Trước EKS plan, xác minh add-on versions, operator role, quota/cost và network design theo [AWS deployment handover](03-aws-terraform-deploy-guide.md). AWS acceptance vẫn cần tạo secrets ngoài Git, deploy workloads rồi chạy handshake probe có CA/hostname verification cùng các kiểm thử AI/MCP, policy và CNI; source/local tests chưa chứng minh runtime AWS.
 
 Vì vậy có thể nói QuantumShield đã có một vertical slice local có code, test và runtime evidence cho một số luồng. Chưa thể gọi là đã triển khai hoàn chỉnh trên AWS hoặc “mọi hop đều PQC”. Các gate AWS ở dưới phải được operator hoàn thành và lưu receipt trước khi đưa ra tuyên bố đó.
 
@@ -93,7 +95,7 @@ Mục tiêu của hybrid key exchange là giảm rủi ro “harvest now, decryp
 
 ### Các hop và giới hạn claim
 
-1. **NGINX origin TLS:** code dùng OpenSSL 3.5+ và chỉ cho phép `X25519MLKEM768`. Có local handshake proof, nhưng overlay AWS mặc định chưa deploy component này.
+1. **NGINX origin TLS:** code dùng OpenSSL 3.5+ và chỉ cho phép `X25519MLKEM768`. Có local handshake proof, nhưng overlay AWS mặc định đã gồm component này và yêu cầu image ECR theo digest; chưa có bằng chứng runtime AWS.
 2. **Cloudflare Tunnel:** `aws-cloudflare` là opt-in, dùng `cloudflared --post-quantum`/QUIC. Cần token, DNS route, Access policy và probe tunnel thật. Nó không tự chứng minh TLS của client tới edge hoặc tunnel tới origin.
 3. **Istio Ambient/HBONE:** có cấu hình pilot PQC/SPIFFE riêng và overlay render được. Chưa bật trong AWS overlay mặc định, chưa có HBONE runtime receipt; không suy luận từ NGINX/Tunnel.
 4. **Go microservices:** không tự chạy ML-KEM trong business code. Chúng cần được đặt sau gateway/mesh/TLS hop đã kiểm chứng nếu muốn truyền tải PQC.
@@ -146,8 +148,8 @@ Không có NAT Gateway trong cấu hình này; worker cần dùng ECR/VPC endpoi
 - Sáu Interface endpoint nhân hai AZ tương đương 12 endpoint-AZ billing units trong thời gian cluster bật; AWS tính phí theo giờ cho từng AZ và data processed. Không xóa endpoint hoặc rút một AZ chỉ để rẻ hơn nếu chưa sửa egress policies và chạy lại acceptance.
 - Spot `t3a.large` có giá biến động, có thể bị thu hồi; dùng cho demo/lab, không phải cam kết capacity/SLA. Xem Spot price, EC2 quota và interrupt behavior trước khi plan.
 - Hai worker hiện bật public IPv4 theo subnet config. AWS đang tính phí từng public IPv4 mỗi giờ; với 2 IP đủ 730 giờ, riêng dòng này khoảng $11.68/tháng theo rate $0.008/IP-hour. Xác minh subnet/launch behavior thực tế và region khi estimate.
-- Các khoản khác: EBS root/PVC, CloudWatch ingestion/retention, ECR storage/image scans, S3 versions/requests, KMS requests/key, data transfer và optional Cloudflare. Hãy estimate bằng [AWS Pricing Calculator](https://calculator.aws/) theo `ap-southeast-1`, số giờ bật thực tế và đúng 2 AZ. Không lấy mức Spot hoặc một con số chung làm tổng bill.
-- Terraform tạo actual-cost email alerts ở $5 và $10 cùng account budget. **Alert không tự dừng hay giới hạn chi tiêu.** Lịch demo ngắn: giữ `01-persistent`, teardown `02-ephemeral-eks` bằng [FinOps stop guide](04-finops-start-stop-playbook.md), rồi start lại trước demo. Persistent ECR, KMS, S3 và backend state vẫn có chi phí.
+- Các khoản khác: EBS root/PVC, CloudWatch ingestion/retention, ECR storage/image scans, S3 versions/requests, KMS requests/key, data transfer và optional Cloudflare. Hãy estimate bằng [AWS Pricing Calculator](https://calculator.aws/) theo Region đã xác nhận của AWS Project, số giờ bật thực tế và đúng 2 AZ. Không lấy mức Spot hoặc một con số chung làm tổng bill.
+- Terraform tạo actual-cost email alerts ở $5, $10 và mức monthly budget operator chọn (ngưỡng trùng được gộp). **Alert không tự dừng hay giới hạn chi tiêu.** Lịch demo ngắn: giữ `01-persistent`, teardown `02-ephemeral-eks` bằng [FinOps stop guide](04-finops-start-stop-playbook.md), rồi start lại trước demo. Persistent ECR, KMS, S3 và backend state vẫn có chi phí.
 - S3 COMPLIANCE retention là quyết định khó đảo ngược: object version không thể xóa/rút ngắn trong thời hạn; KMS key phải còn tồn tại để đọc evidence. Chọn retention theo yêu cầu thật, không dùng `30` ngày mẫu nếu không phù hợp chính sách.
 
 ## 7. Runbook triển khai AWS theo thứ tự
@@ -163,7 +165,8 @@ Không có NAT Gateway trong cấu hình này; worker cần dùng ECR/VPC endpoi
    $identity = aws sts get-caller-identity --output json | ConvertFrom-Json
    if ($LASTEXITCODE -ne 0) { throw 'Could not verify the active AWS identity.' }
    if ($identity.Account -ne $accountId) { throw "Active AWS account does not match expected account $accountId." }
-   $region = 'ap-southeast-1'
+   $region = Read-Host 'AWS Project Region from AWS Settings > View all projects > New Project > Overview > Additional Info > Region'
+   if ($region -notmatch '^[a-z]{2}(-gov)?-[a-z]+-[0-9]$') { throw 'Enter the confirmed AWS Project Region.' }
    ```
 
    Xác minh profile/role đã chọn rõ ràng; `get-caller-identity` là lệnh chỉ đọc và không in credential.
@@ -178,14 +181,15 @@ Không có NAT Gateway trong cấu hình này; worker cần dùng ECR/VPC endpoi
 
 ### Bước 2 — Chuẩn bị Terraform remote state
 
-Hai root không tạo state backend của chính chúng. Operator chuẩn bị riêng S3 backend bucket đã versioning, SSE-KMS, Block Public Access và lockfile; giữ backend files ngoài Git, mỗi root một key (`quantumshield/01-persistent/terraform.tfstate`, `quantumshield/02-ephemeral-eks/terraform.tfstate`). Không dùng evidence bucket làm Terraform state và không đưa plan/state lên artifact công khai. Các bước và IAM permissions chi tiết ở mục **Bootstrap Terraform state** của guide `03`.
+Hai root không tạo state backend của chính chúng. Operator chuẩn bị riêng S3 backend bucket đã versioning, SSE-S3, Block Public Access và lockfile; giữ backend files ngoài Git, mỗi root một key (`quantumshield/01-persistent/terraform.tfstate`, `quantumshield/02-ephemeral-eks/terraform.tfstate`). Không dùng evidence bucket làm Terraform state và không đưa plan/state lên artifact công khai. SSE-KMS chỉ cần nếu policy yêu cầu key control riêng; các bước và IAM permissions chi tiết ở mục **Bootstrap Terraform state** của guide `03`.
 
 ### Bước 3 — Kiểm tra EKS version/add-on và tạo persistent layer
 
-1. Mặc định Terraform dùng region `ap-southeast-1`, Kubernetes `1.35`, hai AZ. Chọn hai AZ thật trong account. Tra `vpc-cni`, `kube-proxy`, `coredns`, `aws-ebs-csi-driver` tại đúng region/version; không copy phiên bản cũ:
+1. Region phải khớp AWS Settings → View all projects → New Project → Overview → Additional Info → Region; Terraform không có Region mặc định. Chọn hai AZ thật trong Region đó. Kubernetes version đang cấu hình là `1.35`. Tra `vpc-cni`, `kube-proxy`, `coredns`, `aws-ebs-csi-driver` tại đúng region/version; không copy phiên bản cũ:
 
    ```powershell
-   $region = 'ap-southeast-1'
+   $region = Read-Host 'AWS Project Region from AWS Settings > View all projects > New Project > Overview > Additional Info > Region'
+   if ($region -notmatch '^[a-z]{2}(-gov)?-[a-z]+-[0-9]$') { throw 'Enter the confirmed AWS Project Region.' }
    foreach ($addon in @('vpc-cni', 'kube-proxy', 'coredns', 'aws-ebs-csi-driver')) {
      aws eks describe-addon-versions --region $region --kubernetes-version 1.35 --addon-name $addon --output json
      if ($LASTEXITCODE -ne 0) { throw "Could not query compatible versions for $addon." }
@@ -209,7 +213,7 @@ Hai root không tạo state backend của chính chúng. Operator chuẩn bị r
    ```
 
 3. Chỉ dùng report có các repo/digest hợp lệ, scan HIGH/CRITICAL hoàn tất và đúng expected account. Mỗi image phải được tham chiếu bằng `repository@sha256:...`, không phải mutable tag.
-4. **PQC gap:** publisher/ECR inventory hiện quản lý 22 image repos nhưng không có repo/build artifact cho `qshield-pqc-nginx`. AWS default overlay cũng không deploy PQC NGINX/Ambient. Trước khi gọi đây là bản AWS “kháng lượng tử” đầy đủ, cần mở rộng Terraform ECR + publisher/build/scan/attestation + AWS manifest/test cho NGINX PQC (và Ambient nếu chọn), sau đó publish/verify digest. Không thay bằng image tag tùy ý hay kéo trực tiếp từ Internet vào worker.
+4. **PQC gateway source path:** publisher/ECR inventory có repo `pqc-nginx`, build từ Dockerfile đã pin, áp scan-on-push và renderer yêu cầu digest bất biến trong AWS overlay. Operator vẫn phải publish/scan image, tạo `qshield-pqc-tls` trong `pqc-edge` từ certificate/key được quản lý ngoài Git, sync workload rồi chạy handshake probe với CA/hostname verification và lưu receipt. Ambient chưa nằm trong default AWS overlay. Không coi source/test/render là runtime proof hoặc tuyên bố mọi hop đã PQC.
 
 ### Bước 5 — Tạo EKS ephemeral layer
 
@@ -242,13 +246,67 @@ Terraform đã cấu hình VPC CNI add-on `enableNetworkPolicy=true`; đây chư
 2. Tạo **test incident/canary**, không dùng payment data/Pod đang forensic-held. Verify incident/evidence ID, signature ML-DSA-65, exact S3 `version_id`, archive hash, SSE-KMS và COMPLIANCE `retain-until` bằng read-back đúng object version. Lưu receipt đã redacted.
 3. Dùng approval operator gắn đúng UID/evidence digest/action/expiry. Xác nhận containment chỉ thay label mục tiêu có precondition; chạy packet probe ingress/egress; xác nhận EndpointSlice bỏ đúng target và sibling Ready tiếp tục phục vụ. Chỉ khi mọi recheck pass mới nhận `ISOLATED_VERIFIED`. Sau đó rehearsal release qua approval riêng.
 4. Chạy Kyverno admission probe bằng explicit EKS context. Xác nhận tag-only image bị chặn, digest/non-root pass, containment MCP không thể sửa Pod spec hoặc service ngoài scope. Chạy Falco parser/source validation; chỉ tuyên bố kernel runtime detection sau khi driver load và event receipt thật đã xác nhận.
-5. PQC title-level acceptance hiện còn code gap: tạo và publish qshield-pqc-nginx ECR image, thêm component vào AWS deployment với TLS Secret và client route phù hợp; nếu bật Ambient, pin versions, cài CNI/ztunnel/istiod và chạy HBONE + SPIFFE allow/deny probe. Với Cloudflare thì route riêng qua Access và thu negotiated/runtime proof cho từng hop. Không cộng Quantum Readiness slot nếu thiếu signed owner-pinned runtime report/trust.
+5. PQC title-level acceptance còn bị chặn bởi live runtime proof: publish và scan image, provision TLS Secret ngoài Git, deploy gateway, chạy handshake với CA/hostname và classical-only rejection, lưu receipt. Nếu bật Ambient, pin versions, cài CNI/ztunnel/istiod và chạy HBONE + SPIFFE allow/deny probe. Với Cloudflare, dùng route riêng qua Access và thu negotiated/runtime proof cho từng hop. Không cộng Quantum Readiness slot nếu thiếu signed owner-pinned runtime report/trust.
 
 ### Bước 10 — Frontend và quan sát chi phí
 
 - Mặc định frontend là private `ClusterIP`; truy cập từ operator host đã nối mạng vào VPC bằng `kubectl --context $eksContext -n boutique port-forward svc/frontend 8080:80`, rồi mở `http://127.0.0.1:8080`. Port-forward chỉ dùng được khi máy đó truy cập được private EKS API.
 - Nếu cần truy cập ngoài Internet, chọn Cloudflare Tunnel + Access như bước 8, hoặc thiết kế ALB/NLB riêng kèm TLS/auth/rate-limit/cost review. Không mở Grafana hoặc EKS API ra `0.0.0.0/0`.
 - Theo dõi AWS Cost Explorer/Budgets và Spot interruption. Actual-cost alert chỉ báo sau khi chi phí phát sinh; nó không tự terminate resource.
+
+### Mở UI điều tra, DevSecOps và Grafana
+
+Orchestrator phục vụ hai trang: `/ui` cho incident/evidence/HITL và `/devsecops` cho sơ đồ tám CI stage, công cụ và luồng release/deploy. Trang DevSecOps là bản đồ source tĩnh; nó **không** gọi GitHub API hoặc hiển thị run status realtime. Muốn xem kết quả run thật, mở tab GitHub Actions của repository owner. Grafana có dashboard `QuantumShield Readiness & Response`; dashboard hiển thị telemetry runtime gần nhất được service expose, còn các slot PQC thiếu proof tin cậy vẫn bằng 0.
+
+#### Local kind
+
+1. Hoàn tất [On-Prem setup](02-onprem-setup-guide.md) để cluster, namespace `security-ops`, orchestrator, Prometheus và Grafana chạy Ready. Code `/devsecops` cần có trong image orchestrator đang chạy; sau khi lấy source mới, build/load/redeploy image theo hướng dẫn đó trước khi mở trang.
+2. Terminal PowerShell thứ nhất, chạy port-forward trên loopback:
+
+   ```powershell
+   $context = 'kind-quantumshield'
+   kubectl --context $context -n security-ops port-forward --address 127.0.0.1 svc/ai-agent-orchestrator 8080:8080
+   ```
+
+   Mở `http://127.0.0.1:8080/ui` cho AI incident/HITL hoặc `http://127.0.0.1:8080/devsecops` cho sơ đồ pipeline.
+3. Terminal PowerShell thứ hai, mở Grafana:
+
+   ```powershell
+   kubectl --context $context -n monitoring port-forward --address 127.0.0.1 svc/grafana 3000:3000
+   ```
+
+   Mở `http://127.0.0.1:3000`, đăng nhập username `admin` và mật khẩu Secret `quantumshield-grafana-auth` đã tạo trong bước secrets của On-Prem guide. Chọn dashboard `QuantumShield Readiness & Response`.
+4. Pipeline run thật: mở `https://github.com/Tuananh165-art/QuantumShield/actions`, chọn workflow `QuantumShield PR checks`, rồi mở run để xem step log/artifact. Nếu repository chưa nhận commit/workflow hoặc chưa có hosted run, trang Actions chưa thể cung cấp bằng chứng pass.
+
+#### AWS EKS sau khi Argo sync xong
+
+1. Dùng đúng context đã tạo trong guide `03` và kiểm tra trước:
+
+   ```powershell
+   kubectl --context $eksContext get pods -n security-ops
+   kubectl --context $eksContext get pods -n monitoring
+   kubectl --context $eksContext get svc -n security-ops ai-agent-orchestrator
+   kubectl --context $eksContext get svc -n monitoring grafana
+   ```
+
+   Tiếp tục khi orchestrator/Grafana Ready và Service có endpoint. Với source route mới, phải publish và render lại orchestrator image digest, rồi Argo sync workload để image mới được chạy.
+2. Terminal thứ nhất:
+
+   ```powershell
+   kubectl --context $eksContext -n security-ops port-forward --address 127.0.0.1 svc/ai-agent-orchestrator 8080:8080
+   ```
+
+   Mở `http://127.0.0.1:8080/devsecops` hoặc `/ui`.
+3. Terminal thứ hai:
+
+   ```powershell
+   kubectl --context $eksContext -n monitoring port-forward --address 127.0.0.1 svc/grafana 3000:3000
+   ```
+
+   Mở `http://127.0.0.1:3000` qua loopback; đăng nhập bằng Secret `quantumshield-grafana-auth`. Không tạo public Ingress/LoadBalancer cho orchestrator hoặc Grafana.
+4. Dùng GitHub Actions để xem trạng thái CI run. Grafana theo dõi readiness/incident metrics; nó không phải UI thay thế cho run log của GitHub Actions và không tự chứng minh workflow pass.
+
+Port-forward terminals phải tiếp tục chạy khi mở browser; nhấn `Ctrl+C` để dừng. Nếu `kind-quantumshield` hoặc `$eksContext` không tồn tại, hoặc service chưa Ready, URL loopback sẽ không có ứng dụng để hiển thị.
 
 ## 8. Go/no-go checklist trước khi tuyên bố triển khai thành công
 
@@ -262,7 +320,7 @@ Terraform đã cấu hình VPC CNI add-on `enableNetworkPolicy=true`; đây chư
 - [ ] Quantum Readiness signed report/trust khớp rollout hiện hành; slot thiếu proof = 0.
 - [ ] Cost estimate, alert recipient, giờ stop/start và hậu kiểm tài nguyên được ghi lại.
 
-Chỉ deploy base EKS và thấy Pod `Ready` **không** đạt toàn bộ checklist này. Theo repo hiện tại, các điểm còn phải giải quyết để đạt title-level AWS acceptance gồm: chạy hosted CI, thực hiện operator AWS apply/publish/sync, test live S3 Object Lock/IRSA/containment, và thêm PQC NGINX (cùng Ambient nếu chọn) vào AWS image/manifest/GitOps flow.
+Chỉ deploy base EKS và thấy Pod `Ready` **không** đạt toàn bộ checklist này. Theo repo hiện tại, các điểm còn phải giải quyết để đạt title-level AWS acceptance gồm: chạy hosted CI, thực hiện operator AWS apply/publish/sync, test live S3 Object Lock/IRSA/containment, và hoàn tất live PQC gateway publish/Secret/deploy/handshake proof (cùng Ambient nếu chọn).
 
 ## 9. Rollback, teardown và tài nguyên còn tính phí
 

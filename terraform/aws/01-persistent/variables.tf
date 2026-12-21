@@ -1,13 +1,15 @@
 variable "region" {
-  description = "AWS region used by both layers."
+  description = "AWS Region confirmed in the AWS Project settings and used by both layers."
   type        = string
-  default     = "ap-southeast-1"
+  validation {
+    condition     = can(regex("^[a-z]{2}(-gov)?-[a-z]+-[0-9]$", var.region))
+    error_message = "Set region to the AWS Project's assigned Region after confirming it in AWS Project settings."
+  }
 }
 
 variable "eks_addon_registry_account_id" {
   description = "AWS account ID serving Amazon EKS add-on images in this region; confirm it in the EKS image registry table."
   type        = string
-  default     = "602401143452"
   validation {
     condition     = can(regex("^[0-9]{12}$", var.eks_addon_registry_account_id))
     error_message = "Supply the 12-digit EKS image registry account ID for the selected region."

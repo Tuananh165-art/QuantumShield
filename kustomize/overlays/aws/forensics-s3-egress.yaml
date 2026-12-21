@@ -3,6 +3,8 @@ kind: NetworkPolicy
 metadata:
   name: forensics-s3-egress
   namespace: security-ops
+  annotations:
+    quantumshield.io/aws-region: "ap-southeast-2"
 spec:
   podSelector:
     matchLabels: {app: forensics-mcp, quantumshield.io/network-state: active}
@@ -12,3 +14,9 @@ spec:
     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
       podSelector: {matchLabels: {k8s-app: kube-dns}}
     ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  - to:
+    - ipBlock: {cidr: 10.42.0.116/32}
+    - ipBlock: {cidr: 10.42.0.118/32}
+    - ipBlock: {cidr: 10.42.1.113/32}
+    - ipBlock: {cidr: 10.42.1.243/32}
+    ports: [{protocol: TCP, port: 443}]

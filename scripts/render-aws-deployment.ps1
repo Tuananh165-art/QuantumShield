@@ -85,6 +85,17 @@ function Get-QsImageReference([object] $Report, [string] $Name, [string] $Accoun
     }
 }
 
+function Get-QsScanDigest([object] $Report, [string] $Name, [string] $AccountId, [string] $Region) {
+    $property = $Report.scanDigests.PSObject.Properties[$Name]
+    if (!$property -or $property.Value -isnot [string]) { throw "Publisher report is missing the ECR scan digest for image '$Name'." }
+    $match = [regex]::Match([string]$property.Value,
+        "\A${AccountId}\.dkr\.ecr\.${Region}\.amazonaws\.com/quantumshield/(?<repository>[a-z0-9][a-z0-9./-]*)@(?<digest>sha256:[0-9a-f]{64})\z")
+    if (!$match.Success -or $match.Groups['repository'].Value -cne $Name) {
+        throw "Publisher scan digest for '$Name' does not match the expected account, region, and repository."
+    }
+    return $match.Groups['digest'].Value
+}
+
 if ($ExpectedAccountId -notmatch '\A[0-9]{12}\z') { throw 'ExpectedAccountId must be a 12-digit AWS account ID.' }
 if ($GitRepository -notmatch '\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z') { throw 'GitRepository must be an exact owner/repository pair.' }
 if ($TargetRevision -notmatch '\A[A-Za-z0-9._/-]{1,128}\z' -or $TargetRevision.Contains('..')) {
@@ -105,19 +116,20 @@ if ($caller.Account -cne $ExpectedAccountId) { throw 'Current AWS caller account
 
 $expectedImages = @(
     'ai-agent-orchestrator', 'argocd', 'cartservice', 'checkoutservice', 'cloudflared', 'currencyservice',
-    'emailservice', 'frontend', 'grafana', 'paymentservice', 'productcatalogservice', 'prometheus',
+    'emailservice', 'frontend', 'grafana', 'paymentservice', 'pqc-nginx', 'productcatalogservice', 'prometheus',
     'recommendationservice', 'redis', 'shippingservice', 'kyverno/background-controller',
     'kyverno/cleanup-controller', 'kyverno/kyverno', 'kyverno/kyverno-cli', 'kyverno/kyvernopre',
     'kyverno/readiness-checker', 'kyverno/reports-controller'
 )
 $actualImages = @($report.images.PSObject.Properties.Name | Sort-Object) -join ','
 if ($actualImages -cne (@($expectedImages | Sort-Object) -join ',')) {
-    throw 'Publisher report does not contain the exact 22 expected ECR image references.'
+    throw 'Publisher report does not contain the exact 23 expected ECR image references.'
 }
 $actualScans = @($report.findings.PSObject.Properties.Name | Sort-Object) -join ','
 if ($actualScans -cne (@($expectedImages | Sort-Object) -join ',')) { throw 'Publisher report does not contain a completed scan summary for every image.' }
 foreach ($name in $expectedImages) {
     $image = Get-QsImageReference $report $name $ExpectedAccountId $report.region
+    $scanDigest = Get-QsScanDigest $report $name $ExpectedAccountId $report.region
     $findings = $report.findings.PSObject.Properties[$name].Value
     $reportedCritical = Get-QsSeverityCount $findings 'CRITICAL' $name
     $reportedHigh = Get-QsSeverityCount $findings 'HIGH' $name
@@ -134,9 +146,9 @@ foreach ($name in $expectedImages) {
 
     $liveScan = Get-QsAwsJson -Arguments @(
         'ecr', 'describe-image-scan-findings', '--region', [string]$report.region, '--registry-id', $ExpectedAccountId,
-        '--repository-name', $repository, '--image-id', "imageDigest=$($image.Digest)", '--output', 'json'
+        '--repository-name', $repository, '--image-id', "imageDigest=$scanDigest", '--output', 'json'
     ) -Description "ECR digest scan for $name"
-    if ($liveScan.imageId.imageDigest -cne $image.Digest -or
+    if ($liveScan.imageId.imageDigest -cne $scanDigest -or
         [string]$liveScan.imageScanStatus.status -notin @('COMPLETE', 'ACTIVE') -or
         $null -eq $liveScan.imageScanFindings.imageScanCompletedAt) {
         throw "ECR scan is incomplete or does not match the reported digest for image '$name'."
@@ -217,7 +229,7 @@ $awsKustomization = Join-Path $stagePath 'kustomize/overlays/aws/kustomization.y
 $cloudflareKustomization = Join-Path $stagePath 'kustomize/overlays/aws-cloudflare/kustomization.yaml'
 $awsImages = @(
     'cartservice', 'checkoutservice', 'currencyservice', 'emailservice', 'frontend', 'paymentservice',
-    'productcatalogservice', 'recommendationservice', 'redis', 'shippingservice', 'ai-agent-orchestrator',
+    'productcatalogservice', 'recommendationservice', 'redis', 'shippingservice', 'ai-agent-orchestrator', 'pqc-nginx',
     'grafana', 'prometheus'
 )
 foreach ($name in $awsImages) {

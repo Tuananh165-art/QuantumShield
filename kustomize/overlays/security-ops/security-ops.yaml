@@ -46,8 +46,7 @@ spec:
       - name: server
         image: quantumshield/ai-agent-orchestrator:local-v1
         imagePullPolicy: Never
-        command: ["/bin/sh", "-c"]
-        args: ["umask 077; exec uvicorn qshield.api:app --host 0.0.0.0 --port 8080 --no-access-log"]
+        command: ["/usr/local/bin/python3.14", "-m", "qshield.serve_api"]
         ports: [{name: http, containerPort: 8080}]
         startupProbe:
           httpGet: {path: /healthz, port: http}
@@ -177,7 +176,7 @@ spec:
       - name: server
         image: quantumshield/ai-agent-orchestrator:local-v1
         imagePullPolicy: Never
-        command: ["python", "-m", "qshield.mcp.k8s_server"]
+        command: ["/usr/local/bin/python3.14", "-m", "qshield.mcp.k8s_server"]
         env:
         - {name: QS_MCP_TOKEN, valueFrom: {secretKeyRef: {name: qshield-mcp-auth, key: k8s-mcp}}}
         ports: [{name: http, containerPort: 8000}]
@@ -239,7 +238,7 @@ spec:
       - name: server
         image: quantumshield/ai-agent-orchestrator:local-v1
         imagePullPolicy: Never
-        command: ["python", "-m", "qshield.mcp.forensics_server"]
+        command: ["/usr/local/bin/python3.14", "-m", "qshield.mcp.forensics_server"]
         env:
         - {name: QS_MCP_TOKEN, valueFrom: {secretKeyRef: {name: qshield-mcp-auth, key: forensics-mcp}}}
         - {name: QS_WORM_MODE, value: memory}
@@ -312,7 +311,7 @@ spec:
       - name: server
         image: quantumshield/ai-agent-orchestrator:local-v1
         imagePullPolicy: Never
-        command: ["python", "-m", "qshield.mcp.github_server"]
+        command: ["/usr/local/bin/python3.14", "-m", "qshield.mcp.github_server"]
         env:
         - {name: QS_MCP_TOKEN, valueFrom: {secretKeyRef: {name: qshield-mcp-auth, key: github-mcp}}}
         ports: [{name: http, containerPort: 8002}]
@@ -374,7 +373,7 @@ spec:
       - name: server
         image: quantumshield/ai-agent-orchestrator:local-v1
         imagePullPolicy: Never
-        command: ["python", "-m", "qshield.mcp.containment_server"]
+        command: ["/usr/local/bin/python3.14", "-m", "qshield.mcp.containment_server"]
         env:
         - {name: QS_MCP_TOKEN, valueFrom: {secretKeyRef: {name: qshield-mcp-auth, key: containment-mcp}}}
         ports: [{name: http, containerPort: 8003}]
@@ -444,7 +443,7 @@ spec:
       - name: server
         image: quantumshield/ai-agent-orchestrator:local-v1
         imagePullPolicy: Never
-        command: ["python", "-m", "qshield.mcp.trivy_server"]
+        command: ["/usr/local/bin/python3.14", "-m", "qshield.mcp.trivy_server"]
         env:
         - {name: QS_MCP_TOKEN, valueFrom: {secretKeyRef: {name: qshield-mcp-auth, key: trivy-mcp}}}
         ports: [{name: http, containerPort: 8004}]

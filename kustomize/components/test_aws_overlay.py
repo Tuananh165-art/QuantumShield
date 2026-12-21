@@ -143,6 +143,34 @@ def test_aws_overlay_uses_eks_storage_and_an_explicit_image_digest_placeholder()
     assert 'service_ipv4_cidr = "10.96.0.0/12"' in eks
 
 
+
+def test_aws_overlay_deploys_pqc_nginx_from_its_immutable_ecr_digest():
+    rendered = subprocess.check_output(
+        ["kubectl", "kustomize", str(ROOT / "kustomize/overlays/aws")], text=True
+    )
+    resources = [item for item in yaml.safe_load_all(rendered) if item]
+    deployment = next(
+        item for item in resources
+        if item.get("kind") == "Deployment"
+        and item["metadata"].get("name") == "qshield-pqc-nginx"
+        and item["metadata"].get("namespace") == "pqc-edge"
+    )
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    assert container["image"] == (
+        "replace-with-ecr-registry.invalid/quantumshield/pqc-nginx@sha256:"
+        + "0" * 64
+    )
+    assert container["imagePullPolicy"] == "IfNotPresent"
+    assert deployment["spec"]["template"]["spec"]["volumes"][-2]["secret"]["secretName"] == "qshield-pqc-tls"
+    assert any(
+        item.get("kind") == "Service"
+        and item["metadata"].get("name") == "qshield-pqc-nginx"
+        and item["metadata"].get("namespace") == "pqc-edge"
+        and item["spec"].get("type") == "ClusterIP"
+        for item in resources
+    )
+
+
 def test_aws_gitops_application_has_no_automatic_sync_or_credentials():
     application = yaml.safe_load((ROOT / "argocd/apps/quantumshield-aws.yaml").read_text())
     assert application["kind"] == "Application"

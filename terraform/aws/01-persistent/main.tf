@@ -83,7 +83,8 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "evidence" {
       kms_master_key_id = aws_kms_key.evidence.arn
     }
     # Object-level KMS encryption context binds the writer to evidence/*.
-    bucket_key_enabled = false
+    bucket_key_enabled       = false
+    blocked_encryption_types = ["SSE-C"]
   }
 }
 
@@ -157,19 +158,16 @@ resource "aws_budgets_budget" "account" {
   time_unit    = "MONTHLY"
   limit_unit   = "USD"
   limit_amount = tostring(var.monthly_budget_usd)
-  notification {
-    notification_type          = "ACTUAL"
-    comparison_operator        = "GREATER_THAN"
-    threshold                  = 5
-    threshold_type             = "ABSOLUTE_VALUE"
-    subscriber_email_addresses = [var.budget_email]
-  }
-  notification {
-    notification_type          = "ACTUAL"
-    comparison_operator        = "GREATER_THAN"
-    threshold                  = 10
-    threshold_type             = "ABSOLUTE_VALUE"
-    subscriber_email_addresses = [var.budget_email]
+  dynamic "notification" {
+    for_each = toset([5, 10, var.monthly_budget_usd])
+
+    content {
+      notification_type          = "ACTUAL"
+      comparison_operator        = "GREATER_THAN"
+      threshold                  = notification.value
+      threshold_type             = "ABSOLUTE_VALUE"
+      subscriber_email_addresses = [var.budget_email]
+    }
   }
 }
 
@@ -213,6 +211,7 @@ locals {
 
   monitoring_image_names = toset(["grafana", "prometheus"])
   tunnel_image_names     = toset(["cloudflared"])
+  pqc_image_names        = toset(["pqc-nginx"])
   kyverno_image_names = toset([
     "kyverno/background-controller",
     "kyverno/cleanup-controller",
@@ -282,6 +281,12 @@ resource "aws_ecr_lifecycle_policy" "tunnel" {
   policy     = local.ecr_image_lifecycle_policy
 }
 
+resource "aws_ecr_lifecycle_policy" "pqc" {
+  for_each   = aws_ecr_repository.pqc
+  repository = each.value.name
+  policy     = local.ecr_image_lifecycle_policy
+}
+
 resource "aws_ecr_lifecycle_policy" "kyverno" {
   for_each   = aws_ecr_repository.kyverno
   repository = each.value.name
@@ -316,6 +321,19 @@ resource "aws_ecr_repository" "monitoring" {
 
 resource "aws_ecr_repository" "tunnel" {
   for_each             = local.tunnel_image_names
+  name                 = "${var.name}/${each.key}"
+  image_tag_mutability = "IMMUTABLE"
+  force_delete         = false
+  image_scanning_configuration { scan_on_push = true }
+  encryption_configuration { encryption_type = "AES256" }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_ecr_repository" "pqc" {
+  for_each             = local.pqc_image_names
   name                 = "${var.name}/${each.key}"
   image_tag_mutability = "IMMUTABLE"
   force_delete         = false

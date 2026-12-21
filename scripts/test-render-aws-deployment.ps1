@@ -8,7 +8,7 @@ $account = '123456789012'
 $region = 'us-east-1'
 $tag = 'qs-20261212203233-1234567-12345678'
 $names = @(
-    'ai-agent-orchestrator', 'argocd', 'cartservice', 'checkoutservice', 'cloudflared', 'currencyservice',
+    'ai-agent-orchestrator', 'argocd', 'cartservice', 'checkoutservice', 'cloudflared', 'currencyservice', 'pqc-nginx',
     'emailservice', 'frontend', 'grafana', 'paymentservice', 'productcatalogservice', 'prometheus',
     'recommendationservice', 'redis', 'shippingservice', 'kyverno/background-controller',
     'kyverno/cleanup-controller', 'kyverno/kyverno', 'kyverno/kyverno-cli', 'kyverno/kyvernopre',
@@ -30,7 +30,11 @@ function global:aws {
     } elseif ($arguments[0] -ceq 'ecr' -and $arguments[1] -ceq 'describe-image-scan-findings') {
         $repoIndex = [Array]::IndexOf($arguments, '--repository-name') + 1
         $name = $arguments[$repoIndex].Substring('quantumshield/'.Length)
-        $digest = [string]$report.images.PSObject.Properties[$name].Value.Split('@')[-1]
+        $digest = [string]$report.scanDigests.PSObject.Properties[$name].Value.Split('@')[-1]
+        $imageIdIndex = [Array]::IndexOf($arguments, '--image-id') + 1
+        if ($arguments[$imageIdIndex] -cne "imageDigest=$digest") {
+            throw "Renderer did not query the exact ECR-scanned digest for '$name'."
+        }
         $result = @{
             imageId = @{ imageDigest = $digest }
             imageScanStatus = @{ status = 'COMPLETE' }
@@ -86,17 +90,21 @@ try {
     }
 
     $images = [ordered]@{}
+    $scanDigests = [ordered]@{}
     $findings = [ordered]@{}
     $sha256 = [Security.Cryptography.SHA256]::Create()
     foreach ($name in $names) {
         $hash = $sha256.ComputeHash([Text.Encoding]::UTF8.GetBytes($name))
         $digest = 'sha256:' + ([BitConverter]::ToString($hash).Replace('-', '').ToLowerInvariant())
+        $scanHash = $sha256.ComputeHash([Text.Encoding]::UTF8.GetBytes("$name-platform"))
+        $scanDigest = 'sha256:' + ([BitConverter]::ToString($scanHash).Replace('-', '').ToLowerInvariant())
         $repository = $name
         $images[$name] = "$account.dkr.ecr.$region.amazonaws.com/quantumshield/$repository@$digest"
+        $scanDigests[$name] = "$account.dkr.ecr.$region.amazonaws.com/quantumshield/$repository@$scanDigest"
         $findings[$name] = @{ CRITICAL = 0; HIGH = 0; MEDIUM = 0; LOW = 0 }
     }
     $sha256.Dispose()
-    $report = @{ account = $account; region = $region; tag = $tag; images = $images; findings = $findings }
+    $report = @{ account = $account; region = $region; tag = $tag; images = $images; scanDigests = $scanDigests; findings = $findings }
     [IO.File]::WriteAllText($reportPath, ($report | ConvertTo-Json -Depth 16), [Text.UTF8Encoding]::new($false))
     $env:QS_AWS_RENDER_TEST_REPORT = $reportPath
     $renderer = Join-Path $projectRoot 'scripts/render-aws-deployment.ps1'
@@ -114,6 +122,9 @@ try {
     }
     $kubectl = Get-Command kubectl -ErrorAction Stop
     $renderedManifest = @(& $kubectl.Source kustomize (Join-Path $successOutput 'kustomize/overlays/aws') 2>&1)
+    if (($renderedManifest -join "`n") -notmatch 'quantumshield/pqc-nginx@sha256:[a-f0-9]{64}') {
+        throw 'Renderer fixture did not bind the PQC gateway to its verified ECR digest.'
+    }
     if ($LASTEXITCODE -ne 0 -or !$renderedManifest.Count) { throw 'Generated AWS overlay did not render with kubectl kustomize.' }
 
     $awsKustomization = Join-Path $projectRoot 'kustomize/overlays/aws/kustomization.yaml'

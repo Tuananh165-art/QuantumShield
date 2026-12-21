@@ -24,10 +24,10 @@ variable "foundation" {
       can(regex("^arn:aws:s3:::[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.foundation.evidence_bucket)) &&
       can(regex("^arn:aws:kms:${var.foundation.region}:[0-9]{12}:key/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.foundation.evidence_kms_key)) &&
       can(regex("^[0-9]{12}$", var.foundation.eks_addon_registry_account_id)) &&
-      length(var.foundation.image_repository_arns) == 22 &&
-      length(distinct(var.foundation.image_repository_arns)) == 22 &&
+      length(var.foundation.image_repository_arns) == 23 &&
+      length(distinct(var.foundation.image_repository_arns)) == 23 &&
       alltrue([for arn in var.foundation.image_repository_arns : can(regex(
-        "^arn:aws:ecr:${var.foundation.region}:[0-9]{12}:repository/${var.foundation.name}/(ai-agent-orchestrator|argocd|cartservice|checkoutservice|cloudflared|currencyservice|emailservice|frontend|grafana|paymentservice|productcatalogservice|prometheus|recommendationservice|redis|shippingservice|kyverno/(background-controller|cleanup-controller|kyverno|kyverno-cli|kyvernopre|readiness-checker|reports-controller))$",
+        "^arn:aws:ecr:${var.foundation.region}:[0-9]{12}:repository/${var.foundation.name}/(ai-agent-orchestrator|argocd|cartservice|checkoutservice|cloudflared|currencyservice|emailservice|frontend|grafana|paymentservice|pqc-nginx|productcatalogservice|prometheus|recommendationservice|redis|shippingservice|kyverno/(background-controller|cleanup-controller|kyverno|kyverno-cli|kyvernopre|readiness-checker|reports-controller))$",
         arn,
       ))]) &&
       alltrue([for arn in var.foundation.image_repository_arns : split(":", arn)[4] != var.foundation.eks_addon_registry_account_id]) &&
@@ -38,7 +38,7 @@ variable "foundation" {
         false,
       )])
     )
-    error_message = "Foundation must supply two distinct subnet IDs, valid VPC/S3/KMS identifiers, the exact 22 project image ECR repository ARNs, and the same-account Kyverno chart repository ARN."
+    error_message = "Foundation must supply two distinct subnet IDs, valid VPC/S3/KMS identifiers, the exact 23 project image ECR repository ARNs, and the same-account Kyverno chart repository ARN."
   }
 }
 

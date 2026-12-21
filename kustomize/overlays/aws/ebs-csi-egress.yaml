@@ -3,6 +3,8 @@ kind: NetworkPolicy
 metadata:
   name: ebs-csi-egress
   namespace: kube-system
+  annotations:
+    quantumshield.io/aws-region: "ap-southeast-2"
 spec:
   podSelector:
     matchLabels: {app: ebs-csi-controller, app.kubernetes.io/name: aws-ebs-csi-driver}
@@ -14,4 +16,10 @@ spec:
     ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
   - to:
     - ipBlock: {cidr: 10.96.0.1/32}
+    ports: [{protocol: TCP, port: 443}]
+  - to:
+    - ipBlock: {cidr: 10.42.0.118/32}
+    - ipBlock: {cidr: 10.42.0.96/32}
+    - ipBlock: {cidr: 10.42.1.243/32}
+    - ipBlock: {cidr: 10.42.1.4/32}
     ports: [{protocol: TCP, port: 443}]

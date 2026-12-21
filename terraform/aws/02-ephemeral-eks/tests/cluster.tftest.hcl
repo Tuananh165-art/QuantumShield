@@ -26,7 +26,7 @@ variables {
     kyverno_chart_repository_arn  = "arn:aws:ecr:ap-southeast-1:000000000000:repository/offline-test/kyverno"
     image_repository_arns = [for repository in [
       "ai-agent-orchestrator", "argocd", "cartservice", "checkoutservice", "currencyservice", "emailservice",
-      "cloudflared", "frontend", "grafana", "paymentservice", "productcatalogservice", "prometheus", "recommendationservice", "redis", "shippingservice",
+      "cloudflared", "frontend", "grafana", "paymentservice", "pqc-nginx", "productcatalogservice", "prometheus", "recommendationservice", "redis", "shippingservice",
       "kyverno/background-controller", "kyverno/cleanup-controller", "kyverno/kyverno", "kyverno/kyverno-cli", "kyverno/kyvernopre", "kyverno/readiness-checker", "kyverno/reports-controller",
     ] : "arn:aws:ecr:ap-southeast-1:000000000000:repository/offline-test/${repository}"]
   }

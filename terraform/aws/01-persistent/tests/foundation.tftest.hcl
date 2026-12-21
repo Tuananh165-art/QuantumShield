@@ -1,14 +1,32 @@
 mock_provider "aws" {}
 
 variables {
-  bucket_name          = "offline-test-evidence"
-  retention_days       = 7
-  availability_zones   = ["ap-southeast-1a", "ap-southeast-1b"]
-  github_repository    = "example/demo"
-  github_owner_id      = "12345"
-  github_repository_id = "67890"
-  monthly_budget_usd   = 100
-  budget_email         = "operator@example.invalid"
+  region                        = "ap-southeast-1"
+  eks_addon_registry_account_id = "602401143452"
+  bucket_name                   = "offline-test-evidence"
+  retention_days                = 7
+  availability_zones            = ["ap-southeast-1a", "ap-southeast-1b"]
+  github_repository             = "example/demo"
+  github_owner_id               = "12345"
+  github_repository_id          = "67890"
+  monthly_budget_usd            = 100
+  budget_email                  = "operator@example.invalid"
+}
+
+run "reject_invalid_eks_addon_registry_account_id" {
+  command = plan
+  variables {
+    eks_addon_registry_account_id = "not-an-account"
+  }
+  expect_failures = [var.eks_addon_registry_account_id]
+}
+
+run "reject_malformed_project_region" {
+  command = plan
+  variables {
+    region = "not-a-region"
+  }
+  expect_failures = [var.region]
 }
 
 run "reject_s3_bucket_name_shorter_than_three_characters" {
@@ -225,7 +243,7 @@ run "protect_microservice_images" {
       ]) &&
       length(output.microservice_repository_urls) == 10 &&
       alltrue([for repository in aws_ecr_repository.microservices : contains(output.foundation.image_repository_arns, repository.arn)]) &&
-      length(output.foundation.image_repository_arns) == 22
+      length(output.foundation.image_repository_arns) == 23
     )
     error_message = "The exact deployed Boutique and Redis image set needs protected, scanned ECR repositories and safe lifecycle retention."
   }
@@ -244,7 +262,7 @@ run "protect_argocd_image" {
       jsondecode(aws_ecr_lifecycle_policy.argocd.policy).rules[0].selection.countNumber == 5 &&
       output.argocd_repository_url == aws_ecr_repository.argocd.repository_url &&
       contains(output.foundation.image_repository_arns, aws_ecr_repository.argocd.arn) &&
-      length(output.foundation.image_repository_arns) == 22
+      length(output.foundation.image_repository_arns) == 23
     )
     error_message = "Argo CD needs a separate immutable, scanned ECR repository with protected release retention."
   }
@@ -286,6 +304,24 @@ run "protect_cloudflared_image" {
   }
 }
 
+run "protect_pqc_nginx_image" {
+  command = plan
+
+  assert {
+    condition = (
+      toset(keys(aws_ecr_repository.pqc)) == toset(["pqc-nginx"]) &&
+      length(aws_ecr_lifecycle_policy.pqc) == 1 &&
+      aws_ecr_repository.pqc["pqc-nginx"].name == "${var.name}/pqc-nginx" &&
+      aws_ecr_repository.pqc["pqc-nginx"].image_tag_mutability == "IMMUTABLE" &&
+      aws_ecr_repository.pqc["pqc-nginx"].image_scanning_configuration[0].scan_on_push &&
+      !aws_ecr_repository.pqc["pqc-nginx"].force_delete &&
+      contains(output.foundation.image_repository_arns, aws_ecr_repository.pqc["pqc-nginx"].arn) &&
+      output.pqc_repository_urls["pqc-nginx"] == aws_ecr_repository.pqc["pqc-nginx"].repository_url
+    )
+    error_message = "The PQC NGINX gateway needs an immutable, scanned ECR repository and exact pull allowlist entry."
+  }
+}
+
 run "protect_kyverno_images" {
   command = plan
 
@@ -304,7 +340,7 @@ run "protect_kyverno_images" {
         contains(output.foundation.image_repository_arns, repository.arn)
       ]) &&
       length(output.kyverno_repository_urls) == 7 &&
-      length(output.foundation.image_repository_arns) == 22
+      length(output.foundation.image_repository_arns) == 23
     )
     error_message = "Every Kyverno controller, hook and chart-test image needs a protected, scanned ECR mirror."
   }
@@ -322,7 +358,7 @@ run "protect_kyverno_chart" {
       output.kyverno_chart_repository_arn == aws_ecr_repository.kyverno_chart.arn &&
       output.kyverno_chart_repository_url == aws_ecr_repository.kyverno_chart.repository_url &&
       output.foundation.kyverno_chart_repository_arn == aws_ecr_repository.kyverno_chart.arn &&
-      length(output.foundation.image_repository_arns) == 22
+      length(output.foundation.image_repository_arns) == 23
     )
     error_message = "The immutable Kyverno chart artifact must be protected and exposed separately from the scanned workload image set."
   }
@@ -334,10 +370,10 @@ run "account_budget_alerts" {
   assert {
     condition = (
       aws_budgets_budget.account.limit_amount == tostring(var.monthly_budget_usd) &&
-      length(aws_budgets_budget.account.notification) == 2 &&
-      toset([for alert in aws_budgets_budget.account.notification : alert.threshold]) == toset([5, 10])
+      length(aws_budgets_budget.account.notification) == length(toset([5, 10, var.monthly_budget_usd])) &&
+      toset([for alert in aws_budgets_budget.account.notification : alert.threshold]) == toset([5, 10, var.monthly_budget_usd])
     )
-    error_message = "The account budget must have the configured limit and actual spend thresholds of $5 and $10."
+    error_message = "The account budget must notify at $5, $10 and the configured monthly budget limit, without duplicate thresholds."
   }
 
   assert {

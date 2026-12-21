@@ -23,6 +23,15 @@ spec:
         webhooksCleanup:
           image:
             tag: v1.20.0
+        # QuantumShield installs ValidatingPolicy resources only; no CRD migration,
+        # background generate/mutate-existing, or cleanup policies are deployed.
+        crds:
+          migration:
+            enabled: false
+        backgroundController:
+          enabled: false
+        cleanupController:
+          enabled: false
   destination:
     server: https://kubernetes.default.svc
     namespace: kyverno

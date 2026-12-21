@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - ../onprem
   - ../security-ops
+  - ../../components/pqc-nginx
   - ../../security/monitoring
   - forensics-s3-egress.yaml
   - coredns-upstream-egress.yaml
@@ -42,13 +43,34 @@ images:
   - name: quantumshield/ai-agent-orchestrator
     newName: replace-with-ecr-registry.invalid/quantumshield/ai-agent-orchestrator
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: quantumshield/pqc-nginx
+    newName: replace-with-ecr-registry.invalid/quantumshield/pqc-nginx
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
   - name: grafana/grafana
     newName: replace-with-ecr-registry.invalid/quantumshield/grafana
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
-  - name: prom/prometheus
+  - name: prometheus
     newName: replace-with-ecr-registry.invalid/quantumshield/prometheus
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
 patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: qshield-pqc-nginx
+      namespace: pqc-edge
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: qshield-pqc-nginx
+        namespace: pqc-edge
+      spec:
+        template:
+          spec:
+            containers:
+              - name: nginx
+                imagePullPolicy: IfNotPresent
   - target:
       group: apps
       version: v1

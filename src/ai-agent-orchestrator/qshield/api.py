@@ -20,6 +20,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import ValidationError
 
 from .contracts import ApprovalDecision, FalcoAlert, IsolationProbeReport
+from .devsecops_dashboard import DEVSECOPS_DASHBOARD_HTML
 from .graph import _retryable_transport_error
 from .notifications import send_approval_notification
 from .readiness import READINESS_METRIC_SLOTS, SYSTEM_CBOM_PROFILE, readiness_snapshot
@@ -530,6 +531,10 @@ def create_app(
     async def dashboard():
         return _DASHBOARD_HTML
 
+    @app.get("/devsecops", response_class=HTMLResponse)
+    async def devsecops_dashboard():
+        return DEVSECOPS_DASHBOARD_HTML
+
     app.state.incident_repository = repo
     if workflow is not None and workflow is not True and workflow is not False:
         app.state.workflow = workflow
@@ -541,7 +546,7 @@ _DASHBOARD_HTML = """<!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>QuantumShield - Điều tra sự cố</title>
 <style>body{font:16px system-ui;max-width:900px;margin:2rem auto;padding:0 1rem;color:#172033}button,input{font:inherit;padding:.55rem;margin:.25rem}article{border:1px solid #bbc4d4;border-radius:8px;padding:1rem;margin:1rem 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5f8;padding:.75rem}</style></head>
-<body><h1>QuantumShield - Điều tra sự cố</h1><label>Mã xác thực operator <input id="token" type="password" autocomplete="off" aria-label="Mã xác thực operator"></label>
+<body><nav><a href="/ui">AI Incident &amp; HITL</a> · <a href="/devsecops">DevSecOps pipeline</a></nav><h1>QuantumShield - Điều tra sự cố</h1><label>Mã xác thực operator <input id="token" type="password" autocomplete="off" aria-label="Mã xác thực operator"></label>
 <button id="load">Tải sự cố</button><p id="message" role="status"></p><main id="incidents"></main>
 <script>
 const token=document.querySelector('#token'), root=document.querySelector('#incidents'), message=document.querySelector('#message');

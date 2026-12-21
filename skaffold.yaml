@@ -17,12 +17,16 @@ kind: Config
 metadata:
   name: app
 build:
-  platforms: ["linux/amd64", "linux/arm64"]
+  platforms: ["linux/amd64"]
   artifacts:
   # image tags are relative; to specify an image repo (e.g. GCR), you
   # must provide a "default repo" using one of the methods described
   # here:
   # https://skaffold.dev/docs/concepts/#image-repository-handling
+  - image: redis
+    context: src/redis
+  - image: grafana
+    context: src/grafana
   - image: emailservice
     context: src/emailservice
   - image: productcatalogservice
@@ -101,7 +105,7 @@ requires:
 - configs:
   - app
 build:
-  platforms: ["linux/amd64", "linux/arm64"]
+  platforms: ["linux/amd64"]
   artifacts:
   - image: loadgenerator
     context: src/loadgenerator

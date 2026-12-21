@@ -16,6 +16,7 @@ output "foundation" {
       [for repository in values(aws_ecr_repository.microservices) : repository.arn],
       [for repository in values(aws_ecr_repository.monitoring) : repository.arn],
       [for repository in values(aws_ecr_repository.tunnel) : repository.arn],
+      [for repository in values(aws_ecr_repository.pqc) : repository.arn],
       [for repository in values(aws_ecr_repository.kyverno) : repository.arn],
     )
   }
@@ -53,6 +54,11 @@ output "monitoring_repository_urls" {
 output "tunnel_repository_urls" {
   description = "Immutable ECR repositories for optional Cloudflare Tunnel workloads."
   value       = { for name, repository in aws_ecr_repository.tunnel : name => repository.repository_url }
+}
+
+output "pqc_repository_urls" {
+  description = "Immutable, scan-on-push ECR repositories for the PQC gateway image."
+  value       = { for name, repository in aws_ecr_repository.pqc : name => repository.repository_url }
 }
 
 output "kyverno_repository_urls" {

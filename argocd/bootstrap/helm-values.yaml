@@ -1,7 +1,7 @@
 global:
   image:
     repository: REPLACE_WITH_PRIVATE_ECR_ARGOCD_IMAGE_REPOSITORY
-    tag: v3.6.4
+    tag: v3.6.7
   networkPolicy:
     create: false
 

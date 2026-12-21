@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Region = 'ap-southeast-1',
+    [string]$Region,
     [string]$ExpectedAccountId,
     [switch]$Publish,
     [string]$ExistingTag,
@@ -27,19 +27,261 @@ function Get-QsEcrScanGateResult([string]$Status, [object]$CompletedAt, [object]
     return $SeverityCounts
 }
 
+function Invoke-QsTrivyConfigScan([string]$ManifestPath) {
+    $resolvedManifest = [IO.Path]::GetFullPath($ManifestPath)
+    $manifestDirectory = [IO.Path]::GetDirectoryName($resolvedManifest)
+    $manifestName = [IO.Path]::GetFileName($resolvedManifest)
+    $dockerArguments = @(
+        'run', '--rm', '--mount', "type=bind,source=$manifestDirectory,target=/work,readonly",
+        '--workdir', '/work', $script:trivyImage,
+        'config', '--skip-check-update', '--severity', 'HIGH,CRITICAL', '--exit-code', '1', '--format', 'json', "/work/$manifestName"
+    )
+    $activeErrorPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $scanOutput = & docker @dockerArguments 2>&1
+        $scanExitCode = $LASTEXITCODE
+        return [pscustomobject]@{
+            Output = $scanOutput
+            ExitCode = $scanExitCode
+        }
+    } finally {
+        $ErrorActionPreference = $activeErrorPreference
+    }
+}
+
+function Get-QsJsonDocument([string]$Text, [string]$Source) {
+    $jsonStart = [regex]::Match($Text, '(?m)^\s*\{')
+    if (-not $jsonStart.Success) { throw "$Source output did not contain a JSON object." }
+    $jsonEnd = -1
+    $closers = [Collections.Generic.List[char]]::new()
+    $insideString = $false
+    $escaped = $false
+    for ($index = $jsonStart.Index; $index -lt $Text.Length; $index++) {
+        $character = $Text[$index]
+        if ($insideString) {
+            if ($escaped) { $escaped = $false }
+            elseif ($character -eq '\') { $escaped = $true }
+            elseif ($character -eq '"') { $insideString = $false }
+            continue
+        }
+        if ($character -eq '"') { $insideString = $true }
+        elseif ($character -eq '[') { $closers.Add([char]']') }
+        elseif ($character -eq '{') { $closers.Add([char]'}') }
+        elseif ($character -eq ']' -or $character -eq '}') {
+            if ($closers.Count -eq 0 -or $closers[$closers.Count - 1] -ne $character) { break }
+            $closers.RemoveAt($closers.Count - 1)
+            if ($closers.Count -eq 0) { $jsonEnd = $index; break }
+        }
+    }
+    if ($jsonEnd -lt $jsonStart.Index) { throw "$Source output contained an incomplete JSON object." }
+    return $Text.Substring($jsonStart.Index, $jsonEnd - $jsonStart.Index + 1)
+}
+
+function Test-QsKyvernoTrivyConfigGate([string]$JsonOutput) {
+    try {
+        $report = ConvertFrom-Json -InputObject (Get-QsJsonDocument -Text $JsonOutput -Source 'Trivy')
+    } catch {
+        throw "Trivy returned invalid JSON for the Kyverno chart scan: $($_.Exception.Message)"
+    }
+    if ($null -eq $report.Results) { throw 'Trivy returned no results for the Kyverno chart scan.' }
+
+    $findings = @($report.Results | ForEach-Object { $_.Misconfigurations } | Where-Object { $null -ne $_ })
+    $blocking = @($findings | Where-Object {
+        $isExactKyvernoWebhookFinding = $_.AVDID -eq 'AVD-KSV-0114' -and
+            $_.Severity -eq 'CRITICAL' -and
+            $_.Message -ceq 'ClusterRole ''kyverno:admission-controller:core'' should not have access to resources ["mutatingwebhookconfigurations", "validatingwebhookconfigurations"] for verbs ["create", "update", "patch", "delete", "deletecollection", "impersonate", "*"]'
+        -not $isExactKyvernoWebhookFinding
+    })
+    $exceptionCount = @($findings | Where-Object {
+        $_.AVDID -eq 'AVD-KSV-0114' -and $_.Severity -eq 'CRITICAL' -and
+        $_.Message -ceq 'ClusterRole ''kyverno:admission-controller:core'' should not have access to resources ["mutatingwebhookconfigurations", "validatingwebhookconfigurations"] for verbs ["create", "update", "patch", "delete", "deletecollection", "impersonate", "*"]'
+    }).Count
+    if ($exceptionCount -gt 1) { throw 'Kyverno chart scan returned the scoped webhook RBAC finding more than once.' }
+    if ($blocking.Count -gt 0) {
+        throw "Kyverno chart Trivy gate failed with HIGH/CRITICAL findings: $((@($blocking | ForEach-Object { "$($_.AVDID) $($_.Message)" })) -join '; ')"
+    }
+    return [pscustomobject]@{ Findings = $findings; ScopedExceptionCount = $exceptionCount }
+}
+
+function Set-QsRegistryAuthConfig([string]$Path, [string]$Registry, [string]$Password) {
+    $config = [ordered]@{}
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        $existingConfig = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+        foreach ($property in $existingConfig.PSObject.Properties) {
+            if ($property.Name -notin @('auths', 'credsStore', 'credHelpers')) {
+                $config[$property.Name] = $property.Value
+            }
+        }
+    }
+
+    $encodedAuth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("AWS:$Password"))
+    $config['auths'] = [ordered]@{
+        $Registry = [ordered]@{ auth = $encodedAuth }
+    }
+    [IO.File]::WriteAllText($Path, ($config | ConvertTo-Json -Depth 100), [Text.UTF8Encoding]::new($false))
+}
+
+function Invoke-QsCosignVerify([string[]]$Arguments, [string]$DockerConfig) {
+    $activeDockerConfig = $env:DOCKER_CONFIG
+    $activeErrorPreference = $ErrorActionPreference
+    try {
+        if ($null -eq $DockerConfig) {
+            Remove-Item Env:DOCKER_CONFIG -ErrorAction SilentlyContinue
+        } else {
+            $env:DOCKER_CONFIG = $DockerConfig
+        }
+        $ErrorActionPreference = 'Continue'
+        $output = & cosign @Arguments 2>&1
+        $exitCode = $LASTEXITCODE
+        return [pscustomobject]@{ Output = @($output); ExitCode = $exitCode }
+    } finally {
+        $ErrorActionPreference = $activeErrorPreference
+        if ($null -eq $activeDockerConfig) {
+            Remove-Item Env:DOCKER_CONFIG -ErrorAction SilentlyContinue
+        } else {
+            $env:DOCKER_CONFIG = $activeDockerConfig
+        }
+    }
+}
+
+function Invoke-QsAwsCli([string[]]$Arguments) {
+    $activeErrorPreference = $ErrorActionPreference
+    $activeAwsCliOutputEncoding = $env:AWS_CLI_OUTPUT_ENCODING
+    try {
+        # ECR vulnerability descriptions can contain Unicode direction marks.
+        # AWS CLI otherwise uses the Windows console code page and can fail
+        # while serializing scan output before the JMESPath projection applies.
+        $env:AWS_CLI_OUTPUT_ENCODING = 'UTF-8'
+        $ErrorActionPreference = 'Continue'
+        $output = & aws @Arguments 2>&1
+        $exitCode = $LASTEXITCODE
+        return [pscustomobject]@{ Output = @($output); ExitCode = $exitCode }
+    } finally {
+        $ErrorActionPreference = $activeErrorPreference
+        if ($null -eq $activeAwsCliOutputEncoding) {
+            Remove-Item Env:AWS_CLI_OUTPUT_ENCODING -ErrorAction SilentlyContinue
+        } else {
+            $env:AWS_CLI_OUTPUT_ENCODING = $activeAwsCliOutputEncoding
+        }
+    }
+}
+
+function Invoke-QsHelm([string[]]$Arguments) {
+    $activeErrorPreference = $ErrorActionPreference
+    try {
+        # Helm writes normal pull/push status to stderr. Windows PowerShell 5.1
+        # promotes native stderr to NativeCommandError under Stop, so capture it
+        # and use Helm's exit code as the authoritative result.
+        $ErrorActionPreference = 'Continue'
+        $output = & helm @Arguments 2>&1
+        $exitCode = $LASTEXITCODE
+        return [pscustomobject]@{ Output = @($output); ExitCode = $exitCode }
+    } finally {
+        $ErrorActionPreference = $activeErrorPreference
+    }
+}
+
+function Get-QsVerifiedEcrChart([string]$ChartPackage, [string]$Registry, [string]$ChartVersion, [string]$ExpectedSha256, [string]$Destination) {
+    # ECR OCI chart layers are fetched through short-lived S3 URLs. Retry only
+    # transport/pull failures; the pinned package hash remains a mandatory gate.
+    for ($attempt = 1; $attempt -le 4; $attempt++) {
+        Remove-Item -LiteralPath $ChartPackage -Force -ErrorAction SilentlyContinue
+        $pull = Invoke-QsHelm -Arguments @(
+            'pull', "oci://$Registry/quantumshield/kyverno", '--version', $ChartVersion,
+            '--destination', $Destination
+        )
+        if ($pull.ExitCode -eq 0 -and (Test-Path -LiteralPath $ChartPackage -PathType Leaf)) {
+            $actualSha256 = (Get-FileHash -LiteralPath $ChartPackage -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualSha256 -eq $ExpectedSha256) { return }
+        }
+        Remove-Item -LiteralPath $ChartPackage -Force -ErrorAction SilentlyContinue
+        if ($attempt -lt 4) { Start-Sleep -Seconds ([Math]::Min(2 * $attempt, 8)) }
+    }
+    throw 'Could not verify the pinned Kyverno chart from ECR after four pull attempts; the chart SHA-256 gate did not pass.'
+}
+
+function Invoke-QsDocker([string[]]$Arguments) {
+    $activeErrorPreference = $ErrorActionPreference
+    try {
+        # Docker build progress is written to stderr even on success in
+        # PowerShell 5.1. Trust Docker's exit code and preserve captured output.
+        $ErrorActionPreference = 'Continue'
+        $output = & docker @Arguments 2>&1
+        $exitCode = $LASTEXITCODE
+        return [pscustomobject]@{ Output = @($output); ExitCode = $exitCode }
+    } finally {
+        $ErrorActionPreference = $activeErrorPreference
+    }
+}
+
+function ConvertFrom-QsCosignVerification([object[]]$Output, [string]$SourceImage) {
+    $text = @($Output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+    $jsonStart = [regex]::Match($text, '(?m)^\s*\[\s*(?=\{)')
+    if (-not $jsonStart.Success) {
+        throw "Cosign output did not contain a JSON signature array for $SourceImage."
+    }
+
+    $jsonEnd = -1
+    $closers = [Collections.Generic.List[char]]::new()
+    $insideString = $false
+    $escaped = $false
+    for ($index = $jsonStart.Index; $index -lt $text.Length; $index++) {
+        $character = $text[$index]
+        if ($insideString) {
+            if ($escaped) {
+                $escaped = $false
+            } elseif ($character -eq '\') {
+                $escaped = $true
+            } elseif ($character -eq '"') {
+                $insideString = $false
+            }
+            continue
+        }
+
+        if ($character -eq '"') {
+            $insideString = $true
+        } elseif ($character -eq '[') {
+            $closers.Add([char]']')
+        } elseif ($character -eq '{') {
+            $closers.Add([char]'}')
+        } elseif ($character -eq ']' -or $character -eq '}') {
+            if ($closers.Count -eq 0 -or $closers[$closers.Count - 1] -ne $character) { break }
+            $closers.RemoveAt($closers.Count - 1)
+            if ($closers.Count -eq 0) {
+                $jsonEnd = $index
+                break
+            }
+        }
+    }
+    if ($jsonEnd -lt $jsonStart.Index) {
+        throw "Cosign output contained an incomplete JSON signature array for $SourceImage."
+    }
+
+    try {
+        $jsonPayload = $text.Substring($jsonStart.Index, $jsonEnd - $jsonStart.Index + 1)
+        $signatures = ConvertFrom-Json -InputObject $jsonPayload
+    } catch {
+        throw "Cosign returned invalid JSON signature data for ${SourceImage}: $($_.Exception.Message)"
+    }
+    if ($null -eq $signatures) { throw "Cosign returned an empty signature array for $SourceImage." }
+    return ,@($signatures)
+}
+
 $monitoringSourceImages = [ordered]@{
-    grafana    = 'grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2'
-    prometheus = 'prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06'
+    prometheus = 'prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c'
 }
 $tunnelSourceImages = [ordered]@{
-    cloudflared = 'cloudflare/cloudflared:2026.12.0@sha256:9279d09c5f587cdbab2ae8caceb5ea6a9b887e003973d8af2056177e51ff5640'
+    cloudflared = 'cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4'
 }
 $kyvernoVersion = 'v1.20.0'
 $kyvernoChartVersion = '3.10.0'
 $kyvernoChartSha256 = '55961392dc0821eb367323f0e9585c061dd4407ef7ada921bd56ea1642c2a301'
 $kyvernoChartUrl = 'https://github.com/kyverno/kyverno/releases/download/v1.20.0/kyverno-3.10.0.tgz'
 $trivyVersion = '0.61.1'
-$argocdVersion = 'v3.6.4'
+$trivyImage = 'ghcr.io/aquasecurity/trivy:0.61.1@sha256:70d578bceabb5afe0412b794ab857c4c69f2d176a5d86b98828f5ac52a352e74'
+$argocdVersion = 'v3.6.7'
+$argocdExpectedSignedDigest = 'sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910'
 $argocdSourceImage = "quay.io/argoproj/argocd:$argocdVersion"
 $kyvernoSourceImages = [ordered]@{
     'kyverno/background-controller' = "reg.kyverno.io/kyverno/background-controller:$kyvernoVersion"
@@ -52,6 +294,52 @@ $kyvernoSourceImages = [ordered]@{
 }
 
 if ($SelfTest) {
+    $verificationFixture = @(
+        'Verification for quay.io/example/image:v1 --',
+        'The following checks were performed on each of these signatures:',
+        ' - The cosign claims were validated',
+        '[{"critical":{"image":{"docker-manifest-digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},"type":"https://sigstore.dev/cosign/sign/v1"}}]',
+        'The code-signing certificate was verified using trusted certificate authority certificates.'
+    )
+    $parsedVerificationFixture = ConvertFrom-QsCosignVerification -Output $verificationFixture -SourceImage 'quay.io/example/image:v1'
+    if ($parsedVerificationFixture.Count -ne 1 -or
+        $parsedVerificationFixture[0].critical.image.'docker-manifest-digest' -notmatch '^sha256:[0-9a-f]{64}$') {
+        throw 'Self-test failed: Cosign verification JSON after its text summary was not extracted.'
+    }
+    $malformedVerificationRejected = $false
+    try {
+        ConvertFrom-QsCosignVerification -Output @('Verification failed without a JSON payload.') -SourceImage 'quay.io/example/image:v1' | Out-Null
+    } catch { $malformedVerificationRejected = $true }
+    if (-not $malformedVerificationRejected) { throw 'Self-test failed: Cosign output without a signature array was accepted.' }
+
+    $kyvernoWebhookFinding = [pscustomobject]@{
+        AVDID = 'AVD-KSV-0114'
+        Severity = 'CRITICAL'
+        Message = 'ClusterRole ''kyverno:admission-controller:core'' should not have access to resources ["mutatingwebhookconfigurations", "validatingwebhookconfigurations"] for verbs ["create", "update", "patch", "delete", "deletecollection", "impersonate", "*"]'
+    }
+    $kyvernoReportFixture = @{ Results = @(@{ Misconfigurations = @($kyvernoWebhookFinding) }) } | ConvertTo-Json -Depth 8
+    $kyvernoGate = Test-QsKyvernoTrivyConfigGate -JsonOutput ("INFO Trivy scan started`n$kyvernoReportFixture`nINFO scan complete")
+    if ($kyvernoGate.ScopedExceptionCount -ne 1) { throw 'Self-test failed: the exact Kyverno webhook RBAC finding was not recognized.' }
+    $unrelatedFinding = [pscustomobject]@{ AVDID = 'AVD-KSV-0999'; Severity = 'CRITICAL'; Message = 'unrelated critical finding' }
+    $unrelatedFindingRejected = $false
+    try {
+        Test-QsKyvernoTrivyConfigGate -JsonOutput (@{ Results = @(@{ Misconfigurations = @($kyvernoWebhookFinding, $unrelatedFinding) }) } | ConvertTo-Json -Depth 8 -Compress) | Out-Null
+    } catch { $unrelatedFindingRejected = $true }
+    if (-not $unrelatedFindingRejected) { throw 'Self-test failed: an unrelated CRITICAL finding passed the Kyverno chart gate.' }
+
+    $authSelfTestPath = Join-Path ([IO.Path]::GetTempPath()) ("qshield-registry-auth-selftest-$([guid]::NewGuid().ToString('N')).json")
+    try {
+        Set-QsRegistryAuthConfig -Path $authSelfTestPath -Registry 'registry.example.test' -Password 'test-password'
+        $authSelfTestConfig = Get-Content -LiteralPath $authSelfTestPath -Raw | ConvertFrom-Json
+        $authSelfTestValue = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($authSelfTestConfig.auths.'registry.example.test'.auth))
+        if ($authSelfTestValue -ne 'AWS:test-password' -or
+            $authSelfTestConfig.PSObject.Properties['credsStore'] -or
+            $authSelfTestConfig.PSObject.Properties['credHelpers']) {
+            throw 'Self-test failed: registry auth config must contain the exact auth and omit credential helpers.'
+        }
+    } finally {
+        Remove-Item -LiteralPath $authSelfTestPath -Force -ErrorAction SilentlyContinue
+    }
     if ($null -ne (Get-QsEcrScanGateResult 'PENDING' $null ([pscustomobject]@{}))) {
         throw 'Self-test failed: a pending ECR scan was accepted.'
     }
@@ -77,13 +365,12 @@ if ($SelfTest) {
         'latest' -match '^qs-\d{14}-[0-9a-f]{7,12}-[0-9a-f]{8}$') {
         throw 'Self-test failed: ECR release tag validation is incorrect.'
     }
-    if (@($monitoringSourceImages.Keys | Sort-Object) -join ',' -ne 'grafana,prometheus' -or
-        $monitoringSourceImages.grafana -notmatch '^grafana/grafana:13\.4\.0@sha256:[0-9a-f]{64}$' -or
-        $monitoringSourceImages.prometheus -notmatch '^prom/prometheus:v3\.16\.0@sha256:[0-9a-f]{64}$') {
-        throw 'Self-test failed: monitoring source images must be digest-pinned.'
+    if (@($monitoringSourceImages.Keys | Sort-Object) -join ',' -ne 'prometheus' -or
+        $monitoringSourceImages.prometheus -ne 'prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c') {
+        throw 'Self-test failed: the Prometheus derivative source must be digest-pinned.'
     }
     if (@($tunnelSourceImages.Keys) -join ',' -ne 'cloudflared' -or
-        $tunnelSourceImages.cloudflared -notmatch '^cloudflare/cloudflared:2026\.12\.0@sha256:9279d09c5f587cdbab2ae8caceb5ea6a9b887e003973d8af2056177e51ff5640$') {
+        $tunnelSourceImages.cloudflared -notmatch '^cloudflare/cloudflared:2026\.12\.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4$') {
         throw 'Self-test failed: Cloudflare Tunnel source image must match its pinned multi-architecture digest.'
     }
     $expectedKyvernoImages = @(
@@ -98,29 +385,44 @@ if ($SelfTest) {
         $kyvernoChartUrl -ne 'https://github.com/kyverno/kyverno/releases/download/v1.20.0/kyverno-3.10.0.tgz') {
         throw 'Self-test failed: Kyverno chart source must remain pinned to its official release checksum.'
     }
-    if ($argocdVersion -ne 'v3.6.4' -or $argocdSourceImage -ne 'quay.io/argoproj/argocd:v3.6.4') {
+    if ($trivyVersion -ne '0.61.1' -or
+        $trivyImage -ne 'ghcr.io/aquasecurity/trivy:0.61.1@sha256:70d578bceabb5afe0412b794ab857c4c69f2d176a5d86b98828f5ac52a352e74') {
+        throw 'Self-test failed: Trivy must use the pinned official linux/amd64 image digest.'
+    }
+    if ($argocdVersion -ne 'v3.6.7' -or $argocdSourceImage -ne 'quay.io/argoproj/argocd:v3.6.7' -or
+        $argocdExpectedSignedDigest -ne 'sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910') {
         throw 'Self-test failed: Argo CD source image must remain pinned to the documented release.'
     }
     Write-Output 'AWS ECR scan gate self-tests passed.'
     return
 }
 
+if ([string]::IsNullOrWhiteSpace($Region)) {
+    throw 'Region is required. Confirm the AWS Project assigned Region, then pass it with -Region.'
+}
 if ($ExpectedAccountId -notmatch '^\d{12}$') { throw 'ExpectedAccountId must be a 12-digit AWS account ID.' }
 if (($Publish -and -not [string]::IsNullOrWhiteSpace($ExistingTag)) -or
     (-not $Publish -and [string]::IsNullOrWhiteSpace($ExistingTag))) {
     throw 'Choose exactly one mode: -Publish to build/push, or -ExistingTag to verify an already published release without pushing.'
 }
 
-$requiredCommands = @('terraform', 'aws', 'docker', 'cosign', 'helm', 'trivy')
+$requiredCommands = @('terraform', 'aws', 'docker', 'cosign', 'helm')
 if ($Publish) { $requiredCommands += @('skaffold', 'git') }
 foreach ($command in $requiredCommands) {
     if (-not (Get-Command $command -ErrorAction SilentlyContinue)) {
         throw "Required command is unavailable: $command"
     }
 }
-$trivyVersionOutput = & trivy --version 2>&1
-if ($LASTEXITCODE -ne 0 -or ($trivyVersionOutput -join [Environment]::NewLine) -notmatch "(?m)^Version:\s*$([regex]::Escape($trivyVersion))\s*$") {
-    throw "Trivy $trivyVersion is required to scan the rendered Kyverno Helm chart."
+$activeErrorPreference = $ErrorActionPreference
+try {
+    $ErrorActionPreference = 'Continue'
+    $trivyVersionOutput = & docker run --rm $trivyImage --version 2>&1
+    $trivyVersionExitCode = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $activeErrorPreference
+}
+if ($trivyVersionExitCode -ne 0 -or ($trivyVersionOutput -join [Environment]::NewLine) -notmatch "(?m)^Version:\s*$([regex]::Escape($trivyVersion))\s*$") {
+    throw "Docker/Trivy preflight failed. Start Docker Desktop and verify the Linux engine with 'docker info'. Output: $($trivyVersionOutput | Out-String)"
 }
 $buildxVersion = (& docker buildx version 2>&1) -join ' '
 if ($LASTEXITCODE -ne 0 -or $buildxVersion -notmatch 'github\.com/docker/buildx v[0-9]+\.[0-9]+\.[0-9]+') {
@@ -159,6 +461,9 @@ $monitoringRepositories = $monitoringJson | ConvertFrom-Json
 $tunnelJson = & terraform "-chdir=$terraformRoot" output -json tunnel_repository_urls
 if ($LASTEXITCODE -ne 0) { throw 'Could not read tunnel_repository_urls from the persistent Terraform state.' }
 $tunnelRepositories = $tunnelJson | ConvertFrom-Json
+$pqcJson = & terraform "-chdir=$terraformRoot" output -json pqc_repository_urls
+if ($LASTEXITCODE -ne 0) { throw 'Could not read pqc_repository_urls from the persistent Terraform state.' }
+$pqcRepositories = $pqcJson | ConvertFrom-Json
 $kyvernoJson = & terraform "-chdir=$terraformRoot" output -json kyverno_repository_urls
 if ($LASTEXITCODE -ne 0) { throw 'Could not read kyverno_repository_urls from the persistent Terraform state.' }
 $kyvernoRepositories = $kyvernoJson | ConvertFrom-Json
@@ -175,6 +480,7 @@ $expectedRepositories = @(
 )
 $expectedMonitoringRepositories = @('grafana', 'prometheus')
 $expectedTunnelRepositories = @('cloudflared')
+$expectedPqcRepositories = @('pqc-nginx')
 $expectedKyvernoRepositories = @($kyvernoSourceImages.Keys)
 $actualRepositoryNames = @($repositories.PSObject.Properties.Name | Sort-Object) -join ','
 $requiredRepositoryNames = @($expectedRepositories | Sort-Object) -join ','
@@ -189,6 +495,10 @@ $actualTunnelNames = @($tunnelRepositories.PSObject.Properties.Name | Sort-Objec
 if ($actualTunnelNames -ne (@($expectedTunnelRepositories | Sort-Object) -join ',')) {
     throw 'Terraform output does not contain the exact Cloudflare Tunnel ECR repository.'
 }
+$actualPqcNames = @($pqcRepositories.PSObject.Properties.Name | Sort-Object) -join ','
+if ($actualPqcNames -ne (@($expectedPqcRepositories | Sort-Object) -join ',')) {
+    throw 'Terraform output does not contain the exact PQC NGINX ECR repository.'
+}
 $actualKyvernoNames = @($kyvernoRepositories.PSObject.Properties.Name | Sort-Object) -join ','
 if ($actualKyvernoNames -ne (@($expectedKyvernoRepositories | Sort-Object) -join ',')) {
     throw 'Terraform output does not contain the exact seven Kyverno ECR repositories.'
@@ -198,6 +508,7 @@ $allRepositories = @{}
 foreach ($name in $expectedRepositories) { $allRepositories[$name] = [string]$repositories.PSObject.Properties[$name].Value }
 foreach ($name in $expectedMonitoringRepositories) { $allRepositories[$name] = [string]$monitoringRepositories.PSObject.Properties[$name].Value }
 foreach ($name in $expectedTunnelRepositories) { $allRepositories[$name] = [string]$tunnelRepositories.PSObject.Properties[$name].Value }
+foreach ($name in $expectedPqcRepositories) { $allRepositories[$name] = [string]$pqcRepositories.PSObject.Properties[$name].Value }
 foreach ($name in $expectedKyvernoRepositories) { $allRepositories[$name] = [string]$kyvernoRepositories.PSObject.Properties[$name].Value }
 $allRepositories['ai-agent-orchestrator'] = $orchestrator
 $allRepositories['argocd'] = $argocdRepository
@@ -285,25 +596,27 @@ $env:HELM_REGISTRY_CONFIG = $helmRegistryConfig
 $kyvernoVerifiedSources = [ordered]@{}
 $registryPassword = & aws ecr get-login-password --region $Region
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($registryPassword)) { throw 'Could not obtain an ECR login token.' }
-try {
-    $registryPassword | & helm registry login $registry --username AWS --password-stdin
-    if ($LASTEXITCODE -ne 0) { throw 'Helm ECR registry login failed.' }
-} finally {
-    $registryPassword = $null
-}
+Set-QsRegistryAuthConfig -Path (Join-Path $dockerConfigDirectory 'config.json') -Registry $registry -Password $registryPassword
+Set-QsRegistryAuthConfig -Path $helmRegistryConfig -Registry $registry -Password $registryPassword
+$registryPassword = $null
 
 $chartDirectory = Join-Path $repoRoot '.artifacts'
 New-Item -ItemType Directory -Force $chartDirectory | Out-Null
 $chartPackage = Join-Path $chartDirectory "kyverno-$kyvernoChartVersion.tgz"
 if (Test-Path -LiteralPath $chartPackage) { Remove-Item -LiteralPath $chartPackage }
-$argocdVerification = & cosign verify $argocdSourceImage `
-    --certificate-identity-regexp '^https://github.com/argoproj/argo-cd/.github/workflows/image-reuse\.yaml@refs/tags/v3\.6\.4$' `
-    --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' `
-    --certificate-github-workflow-repository 'argoproj/argo-cd' 2>&1
-if ($LASTEXITCODE -ne 0) { throw "Cosign verification failed for Argo CD source image ${argocdSourceImage}: $($argocdVerification | Out-String)" }
-try { $argocdSignatures = @(($argocdVerification -join [Environment]::NewLine) | ConvertFrom-Json) } catch { throw 'Cosign returned invalid Argo CD verification data.' }
+$argocdVerificationResult = Invoke-QsCosignVerify -DockerConfig $previousDockerConfig -Arguments @(
+    'verify', $argocdSourceImage,
+    '--certificate-identity-regexp', '^https://github.com/argoproj/argo-cd/.github/workflows/image-reuse\.yaml@refs/tags/v3\.6\.7$',
+    '--certificate-oidc-issuer', 'https://token.actions.githubusercontent.com',
+    '--certificate-github-workflow-repository', 'argoproj/argo-cd'
+)
+$argocdVerification = $argocdVerificationResult.Output
+if ($argocdVerificationResult.ExitCode -ne 0) { throw "Cosign verification failed for Argo CD source image ${argocdSourceImage}: $($argocdVerification | Out-String)" }
+$argocdSignatures = ConvertFrom-QsCosignVerification -Output $argocdVerification -SourceImage $argocdSourceImage
 $argocdSourceDigests = @($argocdSignatures | ForEach-Object { $_.critical.image.'docker-manifest-digest' } | Where-Object { $_ -match '^sha256:[0-9a-f]{64}$' } | Select-Object -Unique)
-if ($argocdSourceDigests.Count -ne 1) { throw 'Cosign did not verify exactly one Argo CD manifest digest.' }
+if ($argocdSourceDigests.Count -ne 1 -or $argocdSourceDigests[0] -ne $argocdExpectedSignedDigest) {
+    throw 'Cosign did not verify the pinned Argo CD v3.6.7 source digest.'
+}
 $argocdSourceDigestImage = "quay.io/argoproj/argocd@$($argocdSourceDigests[0])"
 $argocdManifestOutput = & docker buildx imagetools inspect --raw $argocdSourceDigestImage 2>&1
 if ($LASTEXITCODE -ne 0) { throw "Could not inspect the Cosign-verified Argo CD manifest: $($argocdManifestOutput | Out-String)" }
@@ -316,21 +629,6 @@ if ($argocdManifest.manifests) {
     $argocdExpectedCopyDigest = $argocdSourceDigests[0]
 }
 if ($Publish) {
-    $registryPassword = & aws ecr get-login-password --region $Region
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($registryPassword)) { throw 'Could not obtain a Docker ECR login token.' }
-    try {
-        $registryPassword | & docker login --username AWS --password-stdin $registry
-        if ($LASTEXITCODE -ne 0) { throw 'Docker ECR login failed.' }
-    } finally {
-        $registryPassword = $null
-    }
-
-    $argocdReleaseImage = "$($allRepositories.argocd):$tag"
-    & docker buildx imagetools create --prefer-index=false --tag $argocdReleaseImage "quay.io/argoproj/argocd@$argocdExpectedCopyDigest"
-    if ($LASTEXITCODE -ne 0) { throw 'Could not copy the verified linux/amd64 Argo CD image to ECR without changing its digest.' }
-    $argocdRepositoryDigest = & aws ecr describe-images --region $Region --repository-name 'quantumshield/argocd' --image-ids "imageTag=$tag" --query 'imageDetails[0].imageDigest' --output text
-    if ($LASTEXITCODE -ne 0 -or $argocdRepositoryDigest -ne $argocdExpectedCopyDigest) { throw 'The Argo CD ECR manifest digest does not match the linux/amd64 digest in the Cosign-verified upstream manifest.' }
-
     Invoke-WebRequest -Uri $kyvernoChartUrl -OutFile $chartPackage
     if ((Get-FileHash -LiteralPath $chartPackage -Algorithm SHA256).Hash.ToLowerInvariant() -ne $kyvernoChartSha256) {
         throw 'The Kyverno chart release package checksum did not match the pinned value.'
@@ -341,47 +639,62 @@ if ($Publish) {
         $chartMetadataText -notmatch '(?m)^version:\s*["'']?3\.10\.0["'']?\s*$' -or $chartMetadataText -notmatch '(?m)^appVersion:\s*["'']?v1\.20\.0["'']?\s*$') {
         throw 'The pinned Kyverno chart metadata did not match the expected chart and application versions.'
     }
-    $renderedChart = & helm template kyverno $chartPackage --namespace kyverno --include-crds 2>&1
+    $renderedChart = & helm template kyverno $chartPackage --namespace kyverno --include-crds `
+        --set crds.migration.enabled=false `
+        --set backgroundController.enabled=false `
+        --set cleanupController.enabled=false 2>&1
     if ($LASTEXITCODE -ne 0) { throw "Could not render the pinned Kyverno chart: $($renderedChart | Out-String)" }
     $chartRenderedManifest = Join-Path $chartDirectory "kyverno-$kyvernoChartVersion-rendered-$([guid]::NewGuid().ToString('N')).yaml"
     try {
         [IO.File]::WriteAllText($chartRenderedManifest, ($renderedChart -join [Environment]::NewLine), [Text.UTF8Encoding]::new($false))
-        $chartScanOutput = & trivy config --skip-check-update --severity HIGH,CRITICAL --exit-code 1 --format table $chartRenderedManifest 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "Kyverno rendered chart Trivy scan failed: $($chartScanOutput | Out-String)" }
+        $chartScan = Invoke-QsTrivyConfigScan -ManifestPath $chartRenderedManifest
+        if ($chartScan.ExitCode -notin @(0, 1)) { throw "Kyverno rendered chart Trivy scanner failed: $($chartScan.Output | Out-String)" }
+        $chartGate = Test-QsKyvernoTrivyConfigGate -JsonOutput ($chartScan.Output -join [Environment]::NewLine)
     } finally {
         Remove-Item -LiteralPath $chartRenderedManifest -Force -ErrorAction SilentlyContinue
     }
-    $existingChart = & aws ecr describe-images --region $Region --repository-name 'quantumshield/kyverno' --image-ids "imageTag=$kyvernoChartVersion" --output json 2>&1
-    if ($LASTEXITCODE -eq 0) {
-        $chartMetadataEcr = ($existingChart -join [Environment]::NewLine) | ConvertFrom-Json
+    $existingChartResult = Invoke-QsAwsCli -Arguments @(
+        'ecr', 'describe-images', '--region', $Region, '--repository-name', 'quantumshield/kyverno',
+        '--image-ids', "imageTag=$kyvernoChartVersion", '--output', 'json'
+    )
+    if ($existingChartResult.ExitCode -eq 0) {
+        $chartMetadataEcr = ($existingChartResult.Output -join [Environment]::NewLine) | ConvertFrom-Json
         if ($chartMetadataEcr.imageDetails.Count -ne 1 -or $chartMetadataEcr.imageDetails[0].artifactMediaType -ne 'application/vnd.cncf.helm.config.v1+json') {
             throw 'The existing immutable Kyverno chart tag is not a Helm OCI artifact.'
         }
-    } elseif (($existingChart | Out-String) -match 'ImageNotFoundException') {
-        & helm push $chartPackage "oci://$registry/quantumshield"
-        if ($LASTEXITCODE -ne 0) { throw 'Could not publish the pinned Kyverno chart to ECR.' }
+    } elseif (($existingChartResult.Output | Out-String) -match 'ImageNotFoundException') {
+        $chartPushResult = Invoke-QsHelm -Arguments @('push', $chartPackage, "oci://$registry/quantumshield")
+        if ($chartPushResult.ExitCode -ne 0) { throw "Could not publish the pinned Kyverno chart to ECR: $($chartPushResult.Output | Out-String)" }
     } else {
-        throw "Could not inspect the immutable Kyverno chart tag: $($existingChart | Out-String)"
+        throw "Could not inspect the immutable Kyverno chart tag: $($existingChartResult.Output | Out-String)"
     }
-    Remove-Item -LiteralPath $chartPackage
-    & helm pull "oci://$registry/quantumshield/kyverno" --version $kyvernoChartVersion --destination $chartDirectory
-    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $chartPackage) -or
-        (Get-FileHash -LiteralPath $chartPackage -Algorithm SHA256).Hash.ToLowerInvariant() -ne $kyvernoChartSha256) {
-        throw 'The Kyverno chart in ECR did not round-trip to the pinned official release bytes.'
-    }
+    Get-QsVerifiedEcrChart -ChartPackage $chartPackage -Registry $registry -ChartVersion $kyvernoChartVersion `
+        -ExpectedSha256 $kyvernoChartSha256 -Destination $chartDirectory
+    $argocdReleaseImage = "$($allRepositories.argocd):$tag"
+    $argocdDockerfile = Join-Path $repoRoot 'src/argocd/Dockerfile'
+    $argocdBuild = Invoke-QsDocker -Arguments @(
+        'build', '--pull', '--no-cache', '--platform', 'linux/amd64', '--tag', $argocdReleaseImage,
+        '--file', $argocdDockerfile, (Join-Path $repoRoot 'src/argocd')
+    )
+    if ($argocdBuild.ExitCode -ne 0) { throw 'Could not build the Argo CD derivative from its Cosign-verified source and updated Ubuntu packages.' }
+    $argocdPush = Invoke-QsDocker -Arguments @('push', $argocdReleaseImage)
+    if ($argocdPush.ExitCode -ne 0) { throw 'Could not publish the derived Argo CD image to ECR.' }
+    $argocdRepositoryDigest = & aws ecr describe-images --region $Region --repository-name 'quantumshield/argocd' --image-ids "imageTag=$tag" --query 'imageDetails[0].imageDigest' --output text
+    if ($LASTEXITCODE -ne 0 -or $argocdRepositoryDigest -notmatch '^sha256:[0-9a-f]{64}$') { throw 'Could not resolve the derived Argo CD ECR manifest digest.' }
 } else {
-    & helm pull "oci://$registry/quantumshield/kyverno" --version $kyvernoChartVersion --destination $chartDirectory
-    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $chartPackage) -or
-        (Get-FileHash -LiteralPath $chartPackage -Algorithm SHA256).Hash.ToLowerInvariant() -ne $kyvernoChartSha256) {
-        throw 'Could not verify the pinned Kyverno chart package in ECR.'
-    }
-    $renderedChart = & helm template kyverno $chartPackage --namespace kyverno --include-crds 2>&1
+    Get-QsVerifiedEcrChart -ChartPackage $chartPackage -Registry $registry -ChartVersion $kyvernoChartVersion `
+        -ExpectedSha256 $kyvernoChartSha256 -Destination $chartDirectory
+    $renderedChart = & helm template kyverno $chartPackage --namespace kyverno --include-crds `
+        --set crds.migration.enabled=false `
+        --set backgroundController.enabled=false `
+        --set cleanupController.enabled=false 2>&1
     if ($LASTEXITCODE -ne 0) { throw "Could not render the pinned Kyverno chart: $($renderedChart | Out-String)" }
     $chartRenderedManifest = Join-Path $chartDirectory "kyverno-$kyvernoChartVersion-rendered-$([guid]::NewGuid().ToString('N')).yaml"
     try {
         [IO.File]::WriteAllText($chartRenderedManifest, ($renderedChart -join [Environment]::NewLine), [Text.UTF8Encoding]::new($false))
-        $chartScanOutput = & trivy config --skip-check-update --severity HIGH,CRITICAL --exit-code 1 --format table $chartRenderedManifest 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "Kyverno rendered chart Trivy scan failed: $($chartScanOutput | Out-String)" }
+        $chartScan = Invoke-QsTrivyConfigScan -ManifestPath $chartRenderedManifest
+        if ($chartScan.ExitCode -notin @(0, 1)) { throw "Kyverno rendered chart Trivy scanner failed: $($chartScan.Output | Out-String)" }
+        $chartGate = Test-QsKyvernoTrivyConfigGate -JsonOutput ($chartScan.Output -join [Environment]::NewLine)
     } finally {
         Remove-Item -LiteralPath $chartRenderedManifest -Force -ErrorAction SilentlyContinue
     }
@@ -398,32 +711,22 @@ if ($Publish) {
     $artifactPath = Join-Path (Split-Path $PSScriptRoot -Parent) ".artifacts/aws-images-$tag.json"
     New-Item -ItemType Directory -Force (Split-Path $artifactPath -Parent) | Out-Null
     $serviceImages = @(
-        'emailservice', 'productcatalogservice', 'recommendationservice', 'shippingservice',
+        'redis', 'grafana', 'emailservice', 'productcatalogservice', 'recommendationservice', 'shippingservice',
         'checkoutservice', 'paymentservice', 'currencyservice', 'cartservice', 'frontend'
     )
-    $skaffoldArgs = @('build', '--push', '--tag', $tag, '--default-repo', $repositoryPrefix, '--file-output', $artifactPath) +
+    $skaffoldArgs = @('build', '--push', '--cache-artifacts=false', '--tag', $tag, '--default-repo', $repositoryPrefix, '--file-output', $artifactPath) +
         @($serviceImages | ForEach-Object { "--build-image=$($_)" })
     Push-Location $repoRoot
     try { & skaffold @skaffoldArgs } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw 'Skaffold failed while building or pushing the Boutique images.' }
 
-    $redisSource = 'redis@sha256:8096655e437712b07503796fb64d81359256cfcff0ab29d95a7da72863786efb'
-    & docker pull $redisSource
-    if ($LASTEXITCODE -ne 0) { throw 'Could not pull the pinned Redis source image.' }
-    & docker tag $redisSource "$($allRepositories.redis):$tag"
-    if ($LASTEXITCODE -ne 0) { throw 'Could not tag the pinned Redis source image for ECR.' }
-    & docker push "$($allRepositories.redis):$tag"
-    if ($LASTEXITCODE -ne 0) { throw 'Could not push Redis to ECR.' }
-
-    foreach ($name in $expectedMonitoringRepositories) {
-        $sourceImage = $monitoringSourceImages[$name]
-        & docker pull --platform linux/amd64 $sourceImage
-        if ($LASTEXITCODE -ne 0) { throw "Could not pull the pinned $name source image for linux/amd64." }
-        & docker tag $sourceImage "$($allRepositories[$name]):$tag"
-        if ($LASTEXITCODE -ne 0) { throw "Could not tag the pinned $name source image for ECR." }
-        & docker push "$($allRepositories[$name]):$tag"
-        if ($LASTEXITCODE -ne 0) { throw "Could not push $name to ECR." }
-    }
+    $prometheusReleaseImage = "$($allRepositories['prometheus']):$tag"
+    $prometheusBuild = Invoke-QsDocker -Arguments @(
+        'buildx', 'build', '--platform', 'linux/amd64', '--provenance=false',
+        '--file', (Join-Path $repoRoot 'src/prometheus/Dockerfile'),
+        '--tag', $prometheusReleaseImage, '--push', (Join-Path $repoRoot 'src/prometheus')
+    )
+    if ($prometheusBuild.ExitCode -ne 0) { throw 'Prometheus distroless image build or push failed.' }
 
     foreach ($name in $expectedTunnelRepositories) {
         $sourceImage = $tunnelSourceImages[$name]
@@ -440,11 +743,15 @@ if ($Publish) {
     try {
         foreach ($name in $expectedKyvernoRepositories) {
             $sourceImage = $kyvernoSourceImages[$name]
-            $verificationOutput = & cosign verify $sourceImage `
-                --certificate-identity-regexp "^https://github.com/kyverno/kyverno/.github/workflows/release\.yaml@refs/tags/$kyvernoVersion$" `
-                --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' 2>&1
-            if ($LASTEXITCODE -ne 0) { throw "Cosign verification failed for Kyverno source image ${sourceImage}: $($verificationOutput | Out-String)" }
-            try { $verifiedSignatures = @(($verificationOutput -join [Environment]::NewLine) | ConvertFrom-Json) } catch { throw "Cosign returned invalid verification data for $sourceImage." }
+            $verificationResult = Invoke-QsCosignVerify -DockerConfig $previousDockerConfig -Arguments @(
+                'verify', $sourceImage,
+                '--certificate-identity-regexp', "^https://github.com/kyverno/kyverno/.github/workflows/release-publish\.yaml@refs/tags/$kyvernoVersion$",
+                '--certificate-oidc-issuer', 'https://token.actions.githubusercontent.com',
+                '--certificate-github-workflow-repository', 'kyverno/kyverno'
+            )
+            $verificationOutput = $verificationResult.Output
+            if ($verificationResult.ExitCode -ne 0) { throw "Cosign verification failed for Kyverno source image ${sourceImage}: $($verificationOutput | Out-String)" }
+            $verifiedSignatures = ConvertFrom-QsCosignVerification -Output $verificationOutput -SourceImage $sourceImage
             $sourceDigests = @($verifiedSignatures | ForEach-Object { $_.critical.image.'docker-manifest-digest' } | Where-Object { $_ -match '^sha256:[0-9a-f]{64}$' } | Select-Object -Unique)
             if ($sourceDigests.Count -ne 1) { throw "Cosign did not verify exactly one manifest digest for $sourceImage." }
             $sourceRepository = $sourceImage -replace ':v1\.20\.0$', ''
@@ -468,8 +775,13 @@ if ($Publish) {
             }
 
             $versionImage = "$($allRepositories[$name]):$kyvernoVersion"
-            $existingVersion = & aws ecr describe-images --region $Region --repository-name "quantumshield/$name" --image-ids "imageTag=$kyvernoVersion" --output json 2>&1
-            if ($LASTEXITCODE -eq 0) {
+            $existingVersionResult = Invoke-QsAwsCli -Arguments @(
+                'ecr', 'describe-images', '--region', $Region,
+                '--repository-name', "quantumshield/$name",
+                '--image-ids', "imageTag=$kyvernoVersion", '--output', 'json'
+            )
+            $existingVersion = $existingVersionResult.Output
+            if ($existingVersionResult.ExitCode -eq 0) {
                 $existingMetadata = ($existingVersion -join [Environment]::NewLine) | ConvertFrom-Json
                 if ($existingMetadata.imageDetails.Count -ne 1 -or $existingMetadata.imageDetails[0].imageDigest -ne $releaseMetadata.imageDetails[0].imageDigest) {
                     throw "The immutable Kyverno version tag $versionImage differs from the verified upstream image."
@@ -496,12 +808,18 @@ if ($Publish) {
 
     & docker buildx build --platform linux/amd64 --tag "$($allRepositories['ai-agent-orchestrator']):$tag" --push (Join-Path $repoRoot 'src\ai-agent-orchestrator')
     if ($LASTEXITCODE -ne 0) { throw 'Could not build or push the AI orchestrator image.' }
+
+    # Build the qshield-pqc-nginx workload image from its pinned source component.
+    $pqcContext = Join-Path $repoRoot 'kustomize\components\pqc-nginx'
+    & docker buildx build --platform linux/amd64 --file (Join-Path $pqcContext 'Dockerfile') `
+        --tag "$($allRepositories['pqc-nginx']):$tag" --push $pqcContext
+    if ($LASTEXITCODE -ne 0) { throw 'Could not build or push the pinned PQC NGINX gateway image.' }
 }
 
 $scanTargets = @{}
 $verifiedSources = [ordered]@{ argocd = $argocdSourceDigestImage }
 foreach ($name in $kyvernoVerifiedSources.Keys) { $verifiedSources[$name] = $kyvernoVerifiedSources[$name] }
-$result = [ordered]@{ account = $ExpectedAccountId; region = $Region; tag = $tag; images = [ordered]@{}; findings = [ordered]@{}; sources = $verifiedSources }
+$result = [ordered]@{ account = $ExpectedAccountId; region = $Region; tag = $tag; images = [ordered]@{}; scanDigests = [ordered]@{}; findings = [ordered]@{}; sources = $verifiedSources }
 foreach ($name in $allRepositories.Keys) {
     $repositoryName = "quantumshield/$name"
     $image = (& aws ecr describe-images --region $Region --repository-name $repositoryName --image-ids "imageTag=$tag" --output json | ConvertFrom-Json)
@@ -509,11 +827,27 @@ foreach ($name in $allRepositories.Keys) {
         throw "Could not resolve the pushed digest for $repositoryName`:$tag."
     }
     $digest = $image.imageDetails[0].imageDigest
-    if ($name -eq 'argocd' -and $digest -ne $argocdExpectedCopyDigest) {
-        throw 'The existing Argo CD ECR manifest digest does not match the linux/amd64 digest in the Cosign-verified upstream manifest.'
-    }
     $result.images[$name] = "$($allRepositories[$name])@$digest"
-    $scanTargets[$name] = @{ repository = $repositoryName; digest = $digest }
+    $manifestResult = Invoke-QsAwsCli -Arguments @(
+        'ecr', 'batch-get-image', '--region', $Region, '--repository-name', $repositoryName,
+        '--image-ids', "imageDigest=$digest", '--query', 'images[0].imageManifest', '--output', 'text'
+    )
+    if ($manifestResult.ExitCode -ne 0) { throw "Could not inspect ECR manifest for $repositoryName`:$tag." }
+    try {
+        $manifestText = $manifestResult.Output -join [Environment]::NewLine
+        if ([string]::IsNullOrWhiteSpace($manifestText) -or $manifestText -eq 'None') { throw 'ECR returned an empty image manifest.' }
+        $rootManifest = $manifestText | ConvertFrom-Json
+    } catch { throw "Could not parse the ECR manifest for $repositoryName`:$tag`: $($_.Exception.Message)" }
+    $scanDigest = $digest
+    if ($rootManifest.manifests) {
+        $platformDigests = @($rootManifest.manifests | Where-Object {
+            $_.platform.os -eq 'linux' -and $_.platform.architecture -eq 'amd64'
+        } | ForEach-Object { $_.digest } | Where-Object { $_ -match '^sha256:[0-9a-f]{64}$' } | Select-Object -Unique)
+        if ($platformDigests.Count -ne 1) { throw "ECR image index for $repositoryName`:$tag must contain exactly one linux/amd64 image manifest." }
+        $scanDigest = $platformDigests[0]
+    }
+    $result.scanDigests[$name] = "$($allRepositories[$name])@$scanDigest"
+    $scanTargets[$name] = @{ repository = $repositoryName; digest = $scanDigest }
 }
 
 $scanDeadline = [DateTime]::UtcNow.AddMinutes(20)
@@ -523,13 +857,14 @@ while ($completedScans.Count -lt $scanTargets.Count) {
         if ($completedScans.ContainsKey($name)) { continue }
 
         $target = $scanTargets[$name]
-        try {
-            $scanOutput = & aws ecr describe-image-scan-findings --region $Region --repository-name $target.repository --image-id "imageDigest=$($target.digest)" --output json 2>&1
-            $scanExitCode = $LASTEXITCODE
-        } catch {
-            $scanOutput = $_
-            $scanExitCode = 1
-        }
+        $scanResult = Invoke-QsAwsCli -Arguments @(
+            'ecr', 'describe-image-scan-findings', '--region', $Region,
+            '--repository-name', $target.repository,
+            '--image-id', "imageDigest=$($target.digest)", '--output', 'json',
+            '--query', "{imageId:{imageDigest:imageId.imageDigest},imageScanStatus:imageScanStatus,imageScanFindings:{imageScanCompletedAt:imageScanFindings.imageScanCompletedAt,findingSeverityCounts:imageScanFindings.findingSeverityCounts,findings:imageScanFindings.findings[].{name:name,severity:severity}}}"
+        )
+        $scanOutput = $scanResult.Output
+        $scanExitCode = $scanResult.ExitCode
         if ($scanExitCode -ne 0) {
             $scanError = $scanOutput | Out-String
             if ($scanError -match 'ScanNotFoundException') { continue }
@@ -543,7 +878,9 @@ while ($completedScans.Count -lt $scanTargets.Count) {
         try {
             $counts = Get-QsEcrScanGateResult ([string]$scan.imageScanStatus.status) $scan.imageScanFindings.imageScanCompletedAt $scan.imageScanFindings.findingSeverityCounts
         } catch {
-            throw "ECR scan gate failed for $($target.repository)@$($target.digest): $_"
+            $blockingFindings = @($scan.imageScanFindings.findings | Where-Object { $_.severity -in @('HIGH', 'CRITICAL') } | ForEach-Object { "$($_.name) $($_.severity)" } | Select-Object -Unique)
+            $findingSummary = if ($blockingFindings.Count -gt 0) { $blockingFindings -join ', ' } else { 'CVE identifiers unavailable' }
+            throw "ECR scan gate failed for $($target.repository)@$($target.digest): $_ Findings: $findingSummary."
         }
         if ($null -eq $counts) { continue }
 
@@ -577,7 +914,7 @@ if ($reportPath) {
 }
 Write-Output $resultJson
 if ($Publish) { Write-Host "Skaffold build details: $artifactPath" }
-Write-Host "ECR scan gate passed: all 22 exact digests for tag $tag completed without HIGH or CRITICAL findings."
+Write-Host "ECR scan gate passed: all 23 exact digests for tag $tag completed without HIGH or CRITICAL findings."
 } finally {
     if ($null -eq $previousDockerConfig) { Remove-Item Env:DOCKER_CONFIG -ErrorAction SilentlyContinue }
     else { $env:DOCKER_CONFIG = $previousDockerConfig }

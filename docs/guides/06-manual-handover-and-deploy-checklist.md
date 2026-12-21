@@ -2,6 +2,12 @@
 
 Chủ dự án tự điền GitHub repo/branch, AWS account, alert recipient, Cloudflare domain, provider key location, signing key custody, bucket physical name, retention period từ `foundation.retention_days`, approver identities và budget. Không đặt secret thật trong checklist đã commit.
 
+**Region gate:** trước mọi tfvars, backend config hoặc publisher command, ghi Region được gán trong AWS Settings → View all projects → New Project → Overview → Additional Info → Region. Giá trị `AWS_REGION`/CLI profile hiện có chỉ là cấu hình client, không xác nhận Region của project. Tra EKS add-on image registry account ID cho đúng Region; Terraform không còn default cho hai input này.
+
+**PQC image gate:** publisher/renderer hiện kiểm tra 23 digest-bound ECR image, gồm `pqc-nginx`. Trước Argo sync, tạo `qshield-pqc-tls` trong namespace `pqc-edge` từ file bảo vệ ngoài checkout; sau sync, lưu probe TLS 1.3 hybrid result và CA/hostname verification receipt. Build/render/local fixture test không thay thế probe trên EKS.
+
+**Dashboard gate:** stage map mô tả các stage của pipeline; workflow cards lấy public GitHub Actions run history qua browser read-only API. Private repository, rate limit hoặc offline mode hiển thị fallback. Chưa có browser E2E hoặc hosted Actions run trong bằng chứng hiện có.
+
 Trình tự: rà soát trigger GKE; chuẩn bị OIDC/state; xác minh giá và ngân sách; tạo persistent storage; tạo EKS; kiểm tra CNI/IRSA; sync GitOps; kiểm tra từng hop PQC; kiểm tra WORM/signature; rehearsal local; duyệt demo; teardown ephemeral; kiểm kê tài nguyên và lưu receipt.
 
 Assistant không thực thi deploy. CẤM `terraform apply/destroy/import`, lệnh AWS mutation, cloud apply và `git push` tự động. Chỉ operator tự chạy sau review plan và xác nhận budget. Ghi command, timestamp, identity và kết quả trong biên bản bàn giao, không ghi credential.
@@ -18,7 +24,8 @@ Assistant không thực thi deploy. CẤM `terraform apply/destroy/import`, lệ
 Trước khi điền `addon_versions` cho Kubernetes 1.35, operator tra các phiên bản tương thích trong đúng AWS region rồi ghi lại bốn giá trị đã chọn cùng output nguồn:
 
 ```powershell
-$region = 'ap-southeast-1'
+$region = Read-Host 'AWS Project Region from AWS Settings > View all projects > New Project > Overview > Additional Info > Region'
+if ($region -notmatch '^[a-z]{2}(-gov)?-[a-z]+-[0-9]$') { throw 'Enter the confirmed AWS Project Region.' }
 foreach ($addon in @('vpc-cni', 'kube-proxy', 'coredns', 'aws-ebs-csi-driver')) {
   aws eks describe-addon-versions --region $region --kubernetes-version 1.35 --addon-name $addon --output json
   if ($LASTEXITCODE -ne 0) { throw "Could not query compatible versions for $addon." }
