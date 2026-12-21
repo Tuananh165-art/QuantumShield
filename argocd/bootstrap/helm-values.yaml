@@ -16,8 +16,8 @@ redis:
 repoServer:
   env:
     - name: HTTP_PROXY
-      value: http://REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP:3128
+      value: http://10.42.0.254:3128
     - name: HTTPS_PROXY
-      value: http://REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP:3128
+      value: http://10.42.0.254:3128
     - name: NO_PROXY
       value: localhost,127.0.0.1,.svc,.cluster.local,.amazonaws.com
