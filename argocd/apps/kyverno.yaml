@@ -8,7 +8,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: REPLACE_WITH_ECR_CHART_REPOSITORY
+    repoURL: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield
     chart: kyverno
     targetRevision: 3.10.0
     helm:
@@ -16,7 +16,7 @@ spec:
       valuesObject:
         global:
           image:
-            registry: REPLACE_WITH_ECR_REGISTRY/quantumshield
+            registry: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield
         test:
           image:
             tag: v1.20.0

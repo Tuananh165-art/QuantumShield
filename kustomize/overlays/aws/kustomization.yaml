@@ -11,47 +11,47 @@ resources:
   - storageclass-gp3.yaml
 images:
   - name: quantumshield/cartservice
-    newName: replace-with-ecr-registry.invalid/quantumshield/cartservice
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/cartservice
+    digest: sha256:152f74c4bedb4d85407790dea147e195a86dbd5c2f96355ddd0e2ce68a2d7ac3
   - name: quantumshield/checkoutservice
-    newName: replace-with-ecr-registry.invalid/quantumshield/checkoutservice
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/checkoutservice
+    digest: sha256:92d42e298c8a72d131c4bcb10ccf9b9f4acd5c258ae076eda9de4943401fcc25
   - name: quantumshield/currencyservice
-    newName: replace-with-ecr-registry.invalid/quantumshield/currencyservice
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/currencyservice
+    digest: sha256:500ac61c1d31b37f9c0ea8f1d0344f3b493897e832ab14d905ceb1b3f2c02402
   - name: quantumshield/emailservice
-    newName: replace-with-ecr-registry.invalid/quantumshield/emailservice
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/emailservice
+    digest: sha256:3d6a9062051364b771468466f1d871d6bb3e4e6036bc957a9d5b39870addcee8
   - name: quantumshield/frontend
-    newName: replace-with-ecr-registry.invalid/quantumshield/frontend
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/frontend
+    digest: sha256:cd8513a8f8b56da30358598095a002affa9e011c7ff9760ded3041c7d13c712e
   - name: quantumshield/paymentservice
-    newName: replace-with-ecr-registry.invalid/quantumshield/paymentservice
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/paymentservice
+    digest: sha256:3e942c5ad7004b6fd850e7bb6e4985476175e26e5a9cff11fcfd8a8b090a1022
   - name: quantumshield/productcatalogservice
-    newName: replace-with-ecr-registry.invalid/quantumshield/productcatalogservice
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/productcatalogservice
+    digest: sha256:ac4b1bd675c4873e07977e2fac05e965cea9a6d29fb567d3b11872fe80dbee01
   - name: quantumshield/recommendationservice
-    newName: replace-with-ecr-registry.invalid/quantumshield/recommendationservice
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/recommendationservice
+    digest: sha256:e4b27f8cb46ad4bf401868a71331694d6868fd9e8a11fe39551e811b7b5c7eef
   - name: redis
-    newName: replace-with-ecr-registry.invalid/quantumshield/redis
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/redis
+    digest: sha256:6570355c58b83bf2b35373efb367e0d9a98c812d5f4d36127412ca517364ce8b
   - name: quantumshield/shippingservice
-    newName: replace-with-ecr-registry.invalid/quantumshield/shippingservice
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/shippingservice
+    digest: sha256:5b0aa13b6e1a9307aeac91c906150d5e75b5bd6fbcb6f6a4f1ce6d7b5a98e438
   - name: quantumshield/ai-agent-orchestrator
-    newName: replace-with-ecr-registry.invalid/quantumshield/ai-agent-orchestrator
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/ai-agent-orchestrator
+    digest: sha256:8e899052a765a742eade3eb1e227d6397e83ffc63d327d3f686cb4d65f6a5c44
   - name: quantumshield/pqc-nginx
-    newName: replace-with-ecr-registry.invalid/quantumshield/pqc-nginx
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/pqc-nginx
+    digest: sha256:e1bd2b2f7bff0351509f44b98377ce8f3cbf64a1d88b4bfdacbad9a3e59a47e9
   - name: grafana/grafana
-    newName: replace-with-ecr-registry.invalid/quantumshield/grafana
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/grafana
+    digest: sha256:59af23603fbb206d43dd9e3073238329b65e858195ffa4ba5e2a0142c6d350d9
   - name: prometheus
-    newName: replace-with-ecr-registry.invalid/quantumshield/prometheus
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/prometheus
+    digest: sha256:aa195f68960331b977c703c3731191b4d72c1e7934386ae81fdab1a1c1e0ef9d
 patches:
   - target:
       group: apps
@@ -102,7 +102,7 @@ patches:
         name: forensics-mcp
         namespace: security-ops
         annotations:
-          eks.amazonaws.com/role-arn: replace-with-forensics-irsa-role-arn
+          eks.amazonaws.com/role-arn: arn:aws:iam::310649434686:role/quantumshield-forensics
   - target:
       group: apps
       version: v1
@@ -121,13 +121,13 @@ patches:
             containers:
               - name: server
                 env:
-                  - {name: AWS_REGION, value: replace-with-foundation-region}
+                  - {name: AWS_REGION, value: ap-southeast-2}
                   - {name: AWS_STS_REGIONAL_ENDPOINTS, value: regional}
                   - {name: QS_WORM_MODE, value: s3}
-                  - {name: QS_EVIDENCE_RETENTION_DAYS, value: replace-with-foundation-retention-days}
-                  - {name: QS_S3_BUCKET, value: replace-with-evidence-bucket-name}
+                  - {name: QS_EVIDENCE_RETENTION_DAYS, value: 30}
+                  - {name: QS_S3_BUCKET, value: qs-evidence-310649434686-ap-southeast-2-6ffffd019530}
                   - {name: QS_S3_PREFIX, value: evidence/}
-                  - {name: QS_S3_KMS_KEY_ARN, value: replace-with-evidence-kms-key-arn}
+                  - {name: QS_S3_KMS_KEY_ARN, value: arn:aws:kms:ap-southeast-2:310649434686:key/10f7b40e-492a-448a-a06c-9573d4cbc693}
   - target:
       version: v1
       kind: PersistentVolumeClaim
@@ -188,7 +188,7 @@ patches:
             containers:
               - name: server
                 env:
-                  - {name: QS_CLUSTER_ID, value: replace-with-eks-cluster-name}
+                  - {name: QS_CLUSTER_ID, value: quantumshield}
   - target:
       group: apps
       version: v1
@@ -207,7 +207,7 @@ patches:
             containers:
               - name: server
                 env:
-                  - {name: QS_CLUSTER_ID, value: replace-with-eks-cluster-name}
+                  - {name: QS_CLUSTER_ID, value: quantumshield}
   - target:
       group: apps
       version: v1
@@ -226,7 +226,7 @@ patches:
             containers:
               - name: server
                 env:
-                  - {name: QS_CLUSTER_ID, value: replace-with-eks-cluster-name}
+                  - {name: QS_CLUSTER_ID, value: quantumshield}
   - target:
       group: apps
       version: v1
@@ -245,7 +245,7 @@ patches:
             containers:
               - name: server
                 env:
-                  - {name: QS_CLUSTER_ID, value: replace-with-eks-cluster-name}
+                  - {name: QS_CLUSTER_ID, value: quantumshield}
   - target:
       group: apps
       version: v1

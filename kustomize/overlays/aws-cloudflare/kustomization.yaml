@@ -6,5 +6,5 @@ components:
   - ../../components/cloudflared
 images:
   - name: cloudflare/cloudflared
-    newName: replace-with-ecr-registry.invalid/quantumshield/cloudflared
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/cloudflared
+    digest: sha256:dc11db6ef602e6817b15649c3273ed7f468119fbe90d2879bcac2d2b5b52cf8a

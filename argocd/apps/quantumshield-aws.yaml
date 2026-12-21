@@ -8,7 +8,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/REPLACE_WITH_OWNER/REPLACE_WITH_REPOSITORY.git
+    repoURL: https://github.com/Tuananh165-art/QuantumShield.git
     targetRevision: main
     path: kustomize/overlays/aws
   destination:

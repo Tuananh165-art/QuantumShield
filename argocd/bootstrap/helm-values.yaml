@@ -1,6 +1,6 @@
 global:
   image:
-    repository: REPLACE_WITH_PRIVATE_ECR_ARGOCD_IMAGE_REPOSITORY
+    repository: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/argocd
     tag: v3.6.7
   networkPolicy:
     create: false
@@ -10,5 +10,5 @@ dex:
 
 redis:
   image:
-    repository: REPLACE_WITH_PRIVATE_ECR_REDIS_IMAGE_REPOSITORY
+    repository: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/redis
     tag: 8.6.4-alpine
