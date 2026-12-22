@@ -2210,8 +2210,14 @@ class Controls(unittest.TestCase):
         self.assertEqual(deletion_policy["validationActions"], ["Deny"])
         self.assertIn("oldObject", str(deletion_policy["validations"]))
         self.assertIn("quarantined", str(deletion_policy["validations"]))
-        self.assertIn("resource.List('networking.k8s.io/v1', 'networkpolicies', 'boutique')",
-                      str(policies["require-networkpolicy"]["spec"]["variables"]))
+        networkpolicy_validation = str(
+            policies["require-networkpolicy"]["spec"]["validations"]
+        )
+        self.assertIn(
+            "dyn(resource.List('networking.k8s.io/v1', 'networkpolicies', 'boutique').items)",
+            networkpolicy_validation,
+        )
+        self.assertIn("'default-deny'", networkpolicy_validation)
         self.assertEqual(policies["protect-network-state"]["spec"]["failurePolicy"], "Fail")
         self.assertIn("containment-mcp", str(policies["protect-network-state"]["spec"]["validations"]))
         containment_policy = str(policies["protect-network-state"]["spec"]["validations"])
