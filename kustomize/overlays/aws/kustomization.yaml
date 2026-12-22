@@ -125,7 +125,7 @@ patches:
                   - {name: AWS_REGION, value: ap-southeast-2}
                   - {name: AWS_STS_REGIONAL_ENDPOINTS, value: regional}
                   - {name: QS_WORM_MODE, value: s3}
-                  - {name: QS_EVIDENCE_RETENTION_DAYS, value: 30}
+                  - {name: QS_EVIDENCE_RETENTION_DAYS, value: "30"}
                   - {name: QS_S3_BUCKET, value: qs-evidence-310649434686-ap-southeast-2-6ffffd019530}
                   - {name: QS_S3_PREFIX, value: evidence/}
                   - {name: QS_S3_KMS_KEY_ARN, value: arn:aws:kms:ap-southeast-2:310649434686:key/10f7b40e-492a-448a-a06c-9573d4cbc693}
