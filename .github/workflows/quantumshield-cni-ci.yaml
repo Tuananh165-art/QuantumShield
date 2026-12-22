@@ -23,8 +23,6 @@ jobs:
   cni-packet-smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    env:
-      KUBECONFIG: ${{ github.workspace }}/quantumshield-kind-kubeconfig
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: {persist-credentials: false}
@@ -65,6 +63,8 @@ jobs:
           chmod 0755 "$tool_dir/kind"
           echo "$tool_dir" >> "$GITHUB_PATH"
       - name: Verify isolated runner tools
+        env:
+          KUBECONFIG: ${{ runner.temp }}/quantumshield-kind-kubeconfig
         run: |
           command -v docker
           command -v kind
@@ -84,14 +84,20 @@ jobs:
       - name: Check kind bootstrap safety contract
         run: pwsh -NoLogo -NoProfile -File scripts/test-local-cluster-bootstrap.ps1
       - name: Create disposable local kind cluster with Cilium
+        env:
+          KUBECONFIG: ${{ runner.temp }}/quantumshield-kind-kubeconfig
         run: pwsh -NoLogo -NoProfile -File scripts/setup-local-cluster.ps1 -KubeconfigPath "$KUBECONFIG" -OwnershipMarkerPath "$RUNNER_TEMP/quantumshield-kind-owned" -OwnershipToken "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - name: Probe real ingress, egress and Service selection
+        env:
+          KUBECONFIG: ${{ runner.temp }}/quantumshield-kind-kubeconfig
         run: >-
           pwsh -NoLogo -NoProfile -File scripts/test-local-cni-enforcement.ps1
           -Context kind-quantumshield
           -ReportPath "$RUNNER_TEMP/quantumshield-cni-packet-evidence.json"
       - name: Capture CNI diagnostics on failure
         if: failure()
+        env:
+          KUBECONFIG: ${{ runner.temp }}/quantumshield-kind-kubeconfig
         run: |
           kubectl --context=kind-quantumshield get nodes -o wide || true
           kubectl --context=kind-quantumshield get pods -A -o wide || true
