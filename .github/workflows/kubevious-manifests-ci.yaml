@@ -54,5 +54,8 @@ jobs:
         id: kustomize-validation
         uses: kubevious/cli@880eca26397f94e9b6c7d848968f50a56baebafc # v1.0.64
         with:
-          manifests: kustomize
+          # Validate the deployable AWS composition. Passing the repository-wide
+          # Kustomize tree makes Kubevious traverse helper components and test
+          # sources as standalone inputs; validate the actual AWS deploy root.
+          manifests: kustomize/overlays/aws
           skip_rules: container-latest-image
