@@ -136,13 +136,16 @@ jobs:
             go_archive="$RUNNER_TEMP/oci/$service.tar"
             docker buildx build --platform linux/amd64 --provenance=false \
               --output "type=oci,dest=$go_archive,tar=true" "src/$service"
+            go_layout="$RUNNER_TEMP/oci/$service-layout"
+            mkdir -p "$go_layout"
+            tar -xf "$go_archive" -C "$go_layout"
             go_digest=$(tar -xOf "$go_archive" index.json | jq -er '.manifests | select(length == 1) | .[0].digest | select(test("^sha256:[a-f0-9]{64}$"))')
             go_hash=${go_digest#sha256:}
             go_actual=$(tar -xOf "$go_archive" "blobs/sha256/$go_hash" | sha256sum | cut -d ' ' -f1)
             test "$go_actual" = "$go_hash"
-            docker run --rm -v "$go_archive:/image.tar:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format sarif --output "/reports/trivy-go-$service.sarif"
+            docker run --rm -v "$go_layout:/image:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" image --input /image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format sarif --output "/reports/trivy-go-$service.sarif"
             go_sbom="evidence/sbom-$service.cdx.json"
-            docker run --rm -v "$go_archive:/image.tar:ro" -v "$PWD/evidence:/evidence" "$TRIVY" image --input /image.tar --format cyclonedx --output "/evidence/sbom-$service.cdx.json"
+            docker run --rm -v "$go_layout:/image:ro" -v "$PWD/evidence:/evidence" "$TRIVY" image --input /image --format cyclonedx --output "/evidence/sbom-$service.cdx.json"
             go_sbom_hash=$(sha256sum "$go_sbom" | cut -d ' ' -f1)
             go_inventory=$(jq -cn --argjson images "$go_inventory" --arg service "$service" --arg digest "$go_hash" --arg sbom "$go_sbom_hash" '$images + [{service:$service,digest:{sha256:$digest},sbom:{sha256:$sbom}}]')
           done
@@ -150,13 +153,16 @@ jobs:
           image_archive="$RUNNER_TEMP/oci/image.tar"
           docker buildx build --platform linux/amd64 --provenance=false \
             --output "type=oci,dest=$image_archive,tar=true" src/ai-agent-orchestrator
+          image_layout="$RUNNER_TEMP/oci/orchestrator-layout"
+          mkdir -p "$image_layout"
+          tar -xf "$image_archive" -C "$image_layout"
           digest=$(tar -xOf "$image_archive" index.json | jq -er '.manifests | select(length == 1) | .[0].digest | select(test("^sha256:[a-f0-9]{64}$"))')
           hash=${digest#sha256:}
           actual=$(tar -xOf "$image_archive" "blobs/sha256/$hash" | sha256sum | cut -d ' ' -f1)
           test "$actual" = "$hash"
           echo "hash=$hash" >> "$GITHUB_OUTPUT"
-          docker run --rm -v "$image_archive:/image.tar:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format sarif --output /reports/trivy-image.sarif
-          docker run --rm -v "$image_archive:/image.tar:ro" "$TRIVY" image --input /image.tar --format cyclonedx > evidence/sbom.cdx.json
+          docker run --rm -v "$image_layout:/image:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" image --input /image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format sarif --output /reports/trivy-image.sarif
+          docker run --rm -v "$image_layout:/image:ro" "$TRIVY" image --input /image --format cyclonedx > evidence/sbom.cdx.json
           python security/image_evidence.py "$hash" evidence
       - id: attest
         name: 8. Sign and verify digest-bound PR evidence with an ephemeral key

@@ -743,6 +743,10 @@ class Controls(unittest.TestCase):
             self.assertIn(service, image_run)
         self.assertIn("trivy-go-$service.sarif", image_run)
         self.assertIn("sbom-$service.cdx.json", image_run)
+        self.assertIn('tar -xf "$go_archive" -C "$go_layout"', image_run)
+        self.assertIn('tar -xf "$image_archive" -C "$image_layout"', image_run)
+        self.assertIn('image --input /image', image_run)
+        self.assertNotIn('--input /image.tar', image_run)
         self.assertIn("go-images.json", image_run)
         reports = next(step for step in steps if "quantumshield-security-reports-" in json.dumps(step))
         self.assertEqual(reports["if"], "always()")
@@ -850,7 +854,9 @@ class Controls(unittest.TestCase):
         image_step = next(step for step in steps if step.get("id") == "image")["run"]
         self.assertIn('type=oci,dest=$image_archive,tar=true', image_step)
         self.assertIn("tar -xOf \"$image_archive\" index.json", image_step)
-        self.assertIn("--input /image.tar", image_step)
+        self.assertIn('tar -xf "$image_archive" -C "$image_layout"', image_step)
+        self.assertIn("--input /image", image_step)
+        self.assertNotIn("--input /image.tar", image_step)
         self.assertNotIn("--input /oci", image_step)
 
     def test_cni_packet_workflow_uses_only_a_disposable_local_cluster(self):
