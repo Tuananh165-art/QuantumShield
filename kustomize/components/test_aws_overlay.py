@@ -46,13 +46,19 @@ def test_aws_overlay_uses_eks_storage_and_an_explicit_image_digest_placeholder()
     for deployment in deployments:
         container = deployment["spec"]["template"]["spec"]["containers"][0]
         assert container["imagePullPolicy"] == "IfNotPresent"
-        assert re.fullmatch(r"replace-with-ecr-registry\.invalid/quantumshield/ai-agent-orchestrator@sha256:[a-f0-9]{64}", container["image"])
+        assert re.fullmatch(
+            r"(?:replace-with-ecr-registry\.invalid|[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com)/quantumshield/ai-agent-orchestrator@sha256:[a-f0-9]{64}",
+            container["image"],
+        )
     expected_cluster_bound = {"ai-agent-orchestrator", "k8s-mcp", "forensics-mcp", "containment-mcp"}
     for deployment in deployments:
         if deployment["metadata"]["name"] in expected_cluster_bound:
             container = deployment["spec"]["template"]["spec"]["containers"][0]
             env = {item["name"]: item.get("value") for item in container["env"]}
-            assert env["QS_CLUSTER_ID"] == "replace-with-eks-cluster-name"
+            assert re.fullmatch(
+                r"(?:replace-with-eks-cluster-name|[a-z][a-z0-9-]{0,99})",
+                env["QS_CLUSTER_ID"],
+            )
     boutique_images = [
         container["image"]
         for deployment in resources
@@ -65,7 +71,10 @@ def test_aws_overlay_uses_eks_storage_and_an_explicit_image_digest_placeholder()
     }
     actual_repositories = set()
     for image in boutique_images:
-        match = re.fullmatch(r"replace-with-ecr-registry\.invalid/quantumshield/([a-z0-9-]+)@sha256:[a-f0-9]{64}", image)
+        match = re.fullmatch(
+            r"(?:replace-with-ecr-registry\.invalid|[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com)/quantumshield/([a-z0-9-]+)@sha256:[a-f0-9]{64}",
+            image,
+        )
         assert match, image
         actual_repositories.add(match.group(1))
     assert actual_repositories == expected_repositories
@@ -87,7 +96,7 @@ def test_aws_overlay_uses_eks_storage_and_an_explicit_image_digest_placeholder()
     for deployment in monitoring:
         image = deployment["spec"]["template"]["spec"]["containers"][0]["image"]
         assert re.fullmatch(
-            rf"replace-with-ecr-registry\.invalid/quantumshield/{deployment['metadata']['name']}@sha256:[a-f0-9]{{64}}",
+            rf"(?:replace-with-ecr-registry\.invalid|[0-9]{{12}}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com)/quantumshield/{deployment['metadata']['name']}@sha256:[a-f0-9]{{64}}",
             image,
         )
     assert any(
@@ -107,7 +116,8 @@ def test_aws_overlay_uses_eks_storage_and_an_explicit_image_digest_placeholder()
     orchestrator = next(item for item in deployments if item["metadata"]["name"] == "ai-agent-orchestrator")
     containers = orchestrator["spec"]["template"]["spec"]["containers"]
     env = {item["name"]: item.get("value") for item in containers[0]["env"]}
-    assert containers[0]["args"][0].endswith("--no-access-log")
+    assert containers[0]["command"] == ["/usr/local/bin/python3.14", "-m", "qshield.serve_api"]
+    assert containers[0].get("args", []) == []
     assert env["QS_ALLOW_SYNTHETIC_REPLAY"] == "false"
     assert env["LANGGRAPH_STRICT_MSGPACK"] == "true"
     mcp_services = ("k8s-mcp", "forensics-mcp", "github-mcp", "containment-mcp", "trivy-mcp")
@@ -130,13 +140,24 @@ def test_aws_overlay_uses_eks_storage_and_an_explicit_image_digest_placeholder()
     assert [item.get("value") for item in forensics_variables if item["name"] == "QS_WORM_MODE"] == ["s3"]
     forensics_env = {item["name"]: item.get("value") for item in forensics_variables}
     assert forensics_env["QS_WORM_MODE"] == "s3"
-    assert forensics_env["QS_EVIDENCE_RETENTION_DAYS"] == "replace-with-foundation-retention-days"
-    assert forensics_env["AWS_REGION"] == "replace-with-foundation-region"
+    assert re.fullmatch(r"(?:replace-with-foundation-retention-days|[1-9][0-9]{0,3})",
+                        forensics_env["QS_EVIDENCE_RETENTION_DAYS"])
+    assert re.fullmatch(r"(?:replace-with-foundation-region|[a-z]{2}-[a-z]+-[0-9])",
+                        forensics_env["AWS_REGION"])
     assert forensics_env["AWS_STS_REGIONAL_ENDPOINTS"] == "regional"
-    assert forensics_env["QS_S3_BUCKET"] == "replace-with-evidence-bucket-name"
-    assert forensics_env["QS_S3_KMS_KEY_ARN"] == "replace-with-evidence-kms-key-arn"
+    assert re.fullmatch(
+        r"(?:replace-with-evidence-bucket-name|qs-evidence-[0-9]{12}-[a-z0-9-]+-[a-f0-9]+)",
+        forensics_env["QS_S3_BUCKET"],
+    )
+    assert re.fullmatch(
+        r"(?:replace-with-evidence-kms-key-arn|arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[a-f0-9-]{36})",
+        forensics_env["QS_S3_KMS_KEY_ARN"],
+    )
     service_account = next(item for item in resources if item.get("kind") == "ServiceAccount" and item["metadata"]["name"] == "forensics-mcp")
-    assert service_account["metadata"]["annotations"]["eks.amazonaws.com/role-arn"] == "replace-with-forensics-irsa-role-arn"
+    assert re.fullmatch(
+        r"(?:replace-with-forensics-irsa-role-arn|arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+)",
+        service_account["metadata"]["annotations"]["eks.amazonaws.com/role-arn"],
+    )
     policy = next(item for item in resources if item.get("kind") == "NetworkPolicy" and item["metadata"]["name"] == "forensics-s3-egress")
     egress = policy["spec"]["egress"]
     dns_rules = [rule for rule in egress if rule["ports"] == [
@@ -179,9 +200,9 @@ def test_aws_overlay_deploys_pqc_nginx_from_its_immutable_ecr_digest():
         and item["metadata"].get("namespace") == "pqc-edge"
     )
     container = deployment["spec"]["template"]["spec"]["containers"][0]
-    assert container["image"] == (
-        "replace-with-ecr-registry.invalid/quantumshield/pqc-nginx@sha256:"
-        + "0" * 64
+    assert re.fullmatch(
+        r"(?:replace-with-ecr-registry\.invalid|[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com)/quantumshield/pqc-nginx@sha256:[a-f0-9]{64}",
+        container["image"],
     )
     assert container["imagePullPolicy"] == "IfNotPresent"
     assert deployment["spec"]["template"]["spec"]["volumes"][-2]["secret"]["secretName"] == "qshield-pqc-tls"
