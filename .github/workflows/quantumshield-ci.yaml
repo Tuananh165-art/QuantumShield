@@ -48,7 +48,7 @@ jobs:
           pwsh -NoLogo -NoProfile -File scripts/test-probe-quarantine.ps1
           pwsh -NoLogo -NoProfile -File scripts/test-demo-replay.ps1
           pwsh -NoLogo -NoProfile -File scripts/test-probe-pqc-handshake.ps1
-          pwsh -NoLogo -NoProfile -File scripts/test-render-aws-forensics-egress.ps1
+          uv run --project src/ai-agent-orchestrator --locked --extra dev pwsh -NoLogo -NoProfile -File scripts/test-render-aws-forensics-egress.ps1
           pwsh -NoLogo -NoProfile -File scripts/check-aws-cni-strict.ps1 -SelfTest
           pwsh -NoLogo -NoProfile -File scripts/test-aws-cni-strict.ps1
           pwsh -NoLogo -NoProfile -File scripts/test-publish-aws-ecr-images.ps1
