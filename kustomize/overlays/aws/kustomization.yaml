@@ -97,6 +97,47 @@ patches:
                 env:
                   - {name: SECURE_COOKIES, value: "true"}
   - target:
+      group: networking.k8s.io
+      version: v1
+      kind: NetworkPolicy
+      name: frontend
+      namespace: boutique
+    patch: |-
+      - op: replace
+        path: /spec/ingress/0/from
+        value:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: pqc-edge
+            podSelector:
+              matchLabels:
+                app: qshield-pqc-nginx
+                quantumshield.io/network-state: active
+  - target:
+      group: networking.k8s.io
+      version: v1
+      kind: NetworkPolicy
+      name: orchestrator
+      namespace: security-ops
+    patch: |-
+      - op: replace
+        path: /spec/ingress/0/from
+        value:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: falco
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: falcosidekick
+                quantumshield.io/network-state: active
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: monitoring
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: prometheus
+                quantumshield.io/network-state: active
+  - target:
       version: v1
       kind: ServiceAccount
       name: forensics-mcp
@@ -275,6 +316,9 @@ patches:
                   - name: OTEL_EXPORTER_OTLP_ENDPOINT
                     $patch: delete
               - name: otel-collector
+                $patch: delete
+            volumes:
+              - name: otel-config
                 $patch: delete
   - target:
       version: v1

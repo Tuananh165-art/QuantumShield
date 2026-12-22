@@ -20,11 +20,13 @@ on:
     paths:
       - 'helm-chart/**'
       - 'kustomize/**'
+      - '.github/kubevious/**'
       - '.github/workflows/kubevious-manifests-ci.yaml'
   pull_request:
     paths:
       - 'helm-chart/**'
       - 'kustomize/**'
+      - '.github/kubevious/**'
       - '.github/workflows/kubevious-manifests-ci.yaml'
 permissions:
   contents: read
@@ -62,6 +64,10 @@ jobs:
           # Kubevious 1.0.64's embedded Kustomize panics on this patch graph.
           # Render with kubectl first, then keep Kubevious manifest/rule checks.
           manifests: .ci-artifacts/kubevious/aws.yaml
+          # These are credential-free references for objects supplied by
+          # local secret bootstrap, EKS add-ons, and opt-in runtime probes.
+          # Kubevious uses them for cross-manifest reference checks only.
+          mocks: .github/kubevious/aws-runtime-mocks.yaml
           skip_rules: container-latest-image
 
       - name: Remove rendered manifests

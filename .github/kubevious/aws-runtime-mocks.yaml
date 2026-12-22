@@ -1,0 +1,178 @@
+# Kubevious-only fixtures for resources supplied outside the rendered AWS overlay.
+# This file is passed with the action's `mocks` input and is never applied to EKS.
+# Secret objects intentionally contain no credentials or key material.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: qshield-orchestrator-auth
+  namespace: security-ops
+type: Opaque
+data:
+  operator-token: ""
+  falco-webhook-secret: ""
+  falco-forwarder-token: ""
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: qshield-mcp-auth
+  namespace: security-ops
+type: Opaque
+data:
+  k8s-mcp: ""
+  forensics-mcp: ""
+  github-mcp: ""
+  containment-mcp: ""
+  trivy-mcp: ""
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: qshield-approval-key
+  namespace: security-ops
+type: Opaque
+data:
+  approval-hmac: ""
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: qshield-evidence-key
+  namespace: security-ops
+type: Opaque
+data:
+  evidence-seed: ""
+  evidence-public-keys.json: ""
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: qshield-pqc-tls
+  namespace: pqc-edge
+type: Opaque
+data:
+  tls.crt: ""
+  tls.key: ""
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: quantumshield-grafana-auth
+  namespace: monitoring
+type: Opaque
+data:
+  admin-password: ""
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: qshield-trivy-report
+  namespace: security-ops
+data:
+  trivy-summary.json: "{}"
+---
+# EKS-managed CoreDNS and EBS CSI workloads are not rendered by this app overlay.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kubevious-coredns-reference
+  namespace: kube-system
+  labels:
+    k8s-app: kube-dns
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: placeholder
+      image: registry.k8s.io/pause:3.10
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 1m, memory: 1Mi}
+        limits: {cpu: 10m, memory: 8Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kubevious-ebs-csi-controller-reference
+  namespace: kube-system
+  labels:
+    app: ebs-csi-controller
+    app.kubernetes.io/name: aws-ebs-csi-driver
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: placeholder
+      image: registry.k8s.io/pause:3.10
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 1m, memory: 1Mi}
+        limits: {cpu: 10m, memory: 8Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kubevious-ebs-csi-node-reference
+  namespace: kube-system
+  labels:
+    app: ebs-csi-node
+    app.kubernetes.io/name: aws-ebs-csi-driver
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: placeholder
+      image: registry.k8s.io/pause:3.10
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 1m, memory: 1Mi}
+        limits: {cpu: 10m, memory: 8Mi}
+---
+# The packet probe is created only by the explicit CNI verification script.
+# This reference lets Kubevious resolve its policy without implying deployment.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kubevious-packet-probe-reference
+  namespace: security-ops
+  labels:
+    app: qshield-packet-probe
+    quantumshield.io/network-state: active
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: placeholder
+      image: registry.k8s.io/pause:3.10
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 1m, memory: 1Mi}
+        limits: {cpu: 10m, memory: 8Mi}
