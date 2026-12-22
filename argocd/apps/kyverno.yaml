@@ -26,6 +26,8 @@ spec:
         # QuantumShield installs ValidatingPolicy resources only; no CRD migration,
         # background generate/mutate-existing, or cleanup policies are deployed.
         crds:
+          annotations:
+            argocd.argoproj.io/sync-options: ServerSideApply=true,Replace=true
           migration:
             enabled: false
         backgroundController:
