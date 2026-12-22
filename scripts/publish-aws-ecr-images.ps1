@@ -269,6 +269,7 @@ function ConvertFrom-QsCosignVerification([object[]]$Output, [string]$SourceImag
 }
 
 $monitoringSourceImages = [ordered]@{
+    grafana = 'grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2'
     prometheus = 'prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c'
 }
 $tunnelSourceImages = [ordered]@{
@@ -365,9 +366,10 @@ if ($SelfTest) {
         'latest' -match '^qs-\d{14}-[0-9a-f]{7,12}-[0-9a-f]{8}$') {
         throw 'Self-test failed: ECR release tag validation is incorrect.'
     }
-    if (@($monitoringSourceImages.Keys | Sort-Object) -join ',' -ne 'prometheus' -or
+    if (@($monitoringSourceImages.Keys | Sort-Object) -join ',' -ne 'grafana,prometheus' -or
+        $monitoringSourceImages.grafana -ne 'grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2' -or
         $monitoringSourceImages.prometheus -ne 'prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c') {
-        throw 'Self-test failed: the Prometheus derivative source must be digest-pinned.'
+        throw 'Self-test failed: Grafana and Prometheus sources must be digest-pinned.'
     }
     if (@($tunnelSourceImages.Keys) -join ',' -ne 'cloudflared' -or
         $tunnelSourceImages.cloudflared -notmatch '^cloudflare/cloudflared:2026\.12\.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4$') {
@@ -727,6 +729,15 @@ if ($Publish) {
         '--tag', $prometheusReleaseImage, '--push', (Join-Path $repoRoot 'src/prometheus')
     )
     if ($prometheusBuild.ExitCode -ne 0) { throw 'Prometheus distroless image build or push failed.' }
+
+    $grafanaSourceImage = $monitoringSourceImages.grafana
+    $grafanaPull = Invoke-QsDocker -Arguments @('pull', '--platform', 'linux/amd64', $grafanaSourceImage)
+    if ($grafanaPull.ExitCode -ne 0) { throw 'Could not pull the pinned Grafana source image for linux/amd64.' }
+    $grafanaReleaseImage = "$($allRepositories['grafana']):$tag"
+    $grafanaTag = Invoke-QsDocker -Arguments @('tag', $grafanaSourceImage, $grafanaReleaseImage)
+    if ($grafanaTag.ExitCode -ne 0) { throw 'Could not tag the pinned Grafana source image for ECR.' }
+    $grafanaPush = Invoke-QsDocker -Arguments @('push', $grafanaReleaseImage)
+    if ($grafanaPush.ExitCode -ne 0) { throw 'Could not push the pinned Grafana image to ECR.' }
 
     foreach ($name in $expectedTunnelRepositories) {
         $sourceImage = $tunnelSourceImages[$name]
