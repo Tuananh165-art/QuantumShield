@@ -40,7 +40,7 @@ if ([regex]::Matches($skaffoldSource, 'platforms:\s*\["linux/amd64"\]').Count -n
 $kyvernoApplicationPath = Join-Path $PSScriptRoot '..\argocd\apps\kyverno.yaml'
 $kyvernoApplicationSource = Get-Content -LiteralPath $kyvernoApplicationPath -Raw
 foreach ($setting in @{
-    'crds.migration.enabled=false' = '(?ms)^        crds:\s*\r?\n          migration:\s*\r?\n            enabled:\s*false\s*$'
+    'crds.migration.enabled=false' = '(?ms)^        crds:\s*(?:\r?\n          #.*)*\r?\n          migration:\s*\r?\n            enabled:\s*false\s*$'
     'backgroundController.enabled=false' = '(?ms)^        backgroundController:\s*\r?\n          enabled:\s*false\s*$'
     'cleanupController.enabled=false' = '(?ms)^        cleanupController:\s*\r?\n          enabled:\s*false\s*$'
 }.GetEnumerator()) {
