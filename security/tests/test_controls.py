@@ -1334,7 +1334,7 @@ class Controls(unittest.TestCase):
         self.assertEqual(package_versions["presidio-anonymizer"], "2.2.366")
         dockerfile = (ROOT / "src/ai-agent-orchestrator/Dockerfile").read_text(encoding="utf-8")
         self.assertIn("COPY requirements.lock ./", dockerfile)
-        self.assertIn("--require-hashes -r requirements.lock", dockerfile)
+        self.assertIn("--no-deps --require-hashes -r requirements.lock", dockerfile)
         requirements = (ROOT / "src/ai-agent-orchestrator/requirements.lock").read_text(encoding="utf-8")
         self.assertIn("cryptography==50.0.2", requirements)
         self.assertIn("--hash=sha256:", requirements)
