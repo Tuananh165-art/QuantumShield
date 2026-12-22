@@ -44,6 +44,57 @@ data:
         }
     }
 ---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: qshield-pqc-nginx-public
+  namespace: pqc-edge
+  labels:
+    app: qshield-pqc-nginx-public
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: qshield-pqc-nginx-public
+  template:
+    metadata:
+      labels:
+        app: qshield-pqc-nginx-public
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nginx
+          image: quantumshield/pqc-nginx:local-v1
+          imagePullPolicy: IfNotPresent
+          command: [nginx, -g, "daemon off;"]
+          ports:
+            - {name: https, containerPort: 8443, protocol: TCP}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 250m, memory: 64Mi}
+          startupProbe: {httpGet: {path: /healthz, port: https, scheme: HTTPS}, periodSeconds: 2, failureThreshold: 30}
+          readinessProbe: {httpGet: {path: /healthz, port: https, scheme: HTTPS}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: https, scheme: HTTPS}, periodSeconds: 10}
+          volumeMounts:
+            - {name: config, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
+            - {name: tls, mountPath: /var/run/qshield-tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: config, configMap: {name: qshield-pqc-nginx-public}}
+        - {name: tls, secret: {secretName: qshield-pqc-tls, defaultMode: 0440}}
+        - {name: tmp, emptyDir: {sizeLimit: 16Mi}}
+---
 apiVersion: v1
 kind: Service
 metadata:
@@ -54,7 +105,7 @@ metadata:
 spec:
   type: NodePort
   selector:
-    app: qshield-pqc-nginx
+    app: qshield-pqc-nginx-public
   ports:
     - name: https
       protocol: TCP
@@ -70,7 +121,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app: qshield-pqc-nginx
+      app: qshield-pqc-nginx-public
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -88,7 +139,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app: qshield-pqc-nginx
+      app: qshield-pqc-nginx-public
   policyTypes: [Egress]
   egress:
     - to:
@@ -130,7 +181,7 @@ spec:
               kubernetes.io/metadata.name: pqc-edge
           podSelector:
             matchLabels:
-              app: qshield-pqc-nginx
+              app: qshield-pqc-nginx-public
       ports:
         - protocol: TCP
           port: 8080

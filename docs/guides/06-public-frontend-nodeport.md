@@ -64,7 +64,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Render Kustomize thất bại.' }
 Select-String -LiteralPath $rendered -Pattern 'qshield-pqc-nginx-public|nodePort: 30443|frontend-from-public-pqc-gateway|X25519MLKEM768|proxy_pass http://frontend'
 ```
 
-Kiểm tra Service public duy nhất là `qshield-pqc-nginx-public`, chọn gateway `qshield-pqc-nginx` ở cổng 8443. NetworkPolicy chỉ cho public traffic vào gateway; gateway chỉ được egress tới DNS và frontend TCP/8080; frontend chỉ nhận traffic từ gateway. Sau đó commit và push đúng các file thay đổi của AWS overlay cùng tài liệu này, rồi đợi Argo CD sync `quantumshield-aws` thành `Synced/Healthy`.
+Kiểm tra Service public duy nhất là `qshield-pqc-nginx-public`, chọn Deployment `qshield-pqc-nginx-public` ở cổng 8443. NetworkPolicy chỉ cho public traffic vào gateway; gateway chỉ được egress tới DNS và frontend TCP/8080; frontend chỉ nhận traffic từ gateway. Sau đó commit và push đúng các file thay đổi của AWS overlay cùng tài liệu này, rồi đợi Argo CD sync `quantumshield-aws` thành `Synced/Healthy`.
 
 ## Bước 3: Lấy public IP hiện tại của worker
 
