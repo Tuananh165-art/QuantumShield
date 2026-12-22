@@ -2,16 +2,16 @@
 # This file is passed as the action's `mocks` input and is never applied to EKS.
 # Secret data below is a public CI placeholder, not a credential or key material.
 apiVersion: v1
-kind: Secret
+kind: Secret # gitleaks:allow -- public Kubevious CI fixture, not applied to EKS
 metadata: {name: qshield-orchestrator-auth, namespace: security-ops}
 type: Opaque
 data:
-  operator-token: Y2ktcGxhY2Vob2xkZXI=
-  falco-webhook-secret: Y2ktcGxhY2Vob2xkZXI=
-  falco-forwarder-token: Y2ktcGxhY2Vob2xkZXI=
+  operator-token: Y2ktcGxhY2Vob2xkZXI= # gitleaks:allow -- public Kubevious CI placeholder
+  falco-webhook-secret: Y2ktcGxhY2Vob2xkZXI= # gitleaks:allow -- public Kubevious CI placeholder
+  falco-forwarder-token: Y2ktcGxhY2Vob2xkZXI= # gitleaks:allow -- public Kubevious CI placeholder
 ---
 apiVersion: v1
-kind: Secret
+kind: Secret # gitleaks:allow -- public Kubevious CI fixture, not applied to EKS
 metadata: {name: qshield-mcp-auth, namespace: security-ops}
 type: Opaque
 data:
@@ -22,14 +22,14 @@ data:
   trivy-mcp: Y2ktcGxhY2Vob2xkZXI=
 ---
 apiVersion: v1
-kind: Secret
+kind: Secret # gitleaks:allow -- public Kubevious CI fixture, not applied to EKS
 metadata: {name: qshield-approval-key, namespace: security-ops}
 type: Opaque
 data:
   approval-hmac: Y2ktcGxhY2Vob2xkZXI=
 ---
 apiVersion: v1
-kind: Secret
+kind: Secret # gitleaks:allow -- public Kubevious CI fixture, not applied to EKS
 metadata: {name: qshield-evidence-key, namespace: security-ops}
 type: Opaque
 data:
@@ -37,19 +37,19 @@ data:
   evidence-public-keys.json: Y2ktcGxhY2Vob2xkZXI=
 ---
 apiVersion: v1
-kind: Secret
+kind: Secret # gitleaks:allow -- public Kubevious CI fixture, not applied to EKS
 metadata: {name: qshield-pqc-tls, namespace: pqc-edge}
 type: Opaque
 data:
   tls.crt: Y2ktcGxhY2Vob2xkZXI=
-  tls.key: Y2ktcGxhY2Vob2xkZXI=
+  tls.key: Y2ktcGxhY2Vob2xkZXI= # gitleaks:allow -- public Kubevious CI placeholder
 ---
 apiVersion: v1
-kind: Secret
+kind: Secret # gitleaks:allow -- public Kubevious CI fixture, not applied to EKS
 metadata: {name: quantumshield-grafana-auth, namespace: monitoring}
 type: Opaque
 data:
-  admin-password: Y2ktcGxhY2Vob2xkZXI=
+  admin-password: Y2ktcGxhY2Vob2xkZXI= # gitleaks:allow -- public Kubevious CI placeholder
 ---
 apiVersion: v1
 kind: ConfigMap
