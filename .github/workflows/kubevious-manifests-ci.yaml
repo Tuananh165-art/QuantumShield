@@ -50,12 +50,20 @@ jobs:
         with:
           manifests: helm-chart
 
-      - name: Validate kustomize
+      - name: Render AWS Kustomize overlay
+        run: |
+          mkdir -p .ci-artifacts/kubevious
+          kubectl kustomize kustomize/overlays/aws > .ci-artifacts/kubevious/aws.yaml
+
+      - name: Validate rendered AWS manifests
         id: kustomize-validation
         uses: kubevious/cli@880eca26397f94e9b6c7d848968f50a56baebafc # v1.0.64
         with:
-          # Validate the deployable AWS composition. Passing the repository-wide
-          # Kustomize tree makes Kubevious traverse helper components and test
-          # sources as standalone inputs; validate the actual AWS deploy root.
-          manifests: kustomize/overlays/aws
+          # Kubevious 1.0.64's embedded Kustomize panics on this patch graph.
+          # Render with kubectl first, then keep Kubevious manifest/rule checks.
+          manifests: .ci-artifacts/kubevious/aws.yaml
           skip_rules: container-latest-image
+
+      - name: Remove rendered manifests
+        if: always()
+        run: rm -f .ci-artifacts/kubevious/aws.yaml
