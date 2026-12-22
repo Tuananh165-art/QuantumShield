@@ -1335,6 +1335,11 @@ class Controls(unittest.TestCase):
         dockerfile = (ROOT / "src/ai-agent-orchestrator/Dockerfile").read_text(encoding="utf-8")
         self.assertIn("COPY requirements.lock ./", dockerfile)
         self.assertIn("--no-deps --require-hashes -r requirements.lock", dockerfile)
+        self.assertIn(
+            "cgr.dev/chainguard/glibc-dynamic:latest@sha256:8d154854285799e1f29d173513103a977f92d5445dd67477cda6d81c63f6042d",
+            dockerfile,
+        )
+        self.assertIn("/usr/local/lib/python3.14/site-packages/pip", dockerfile)
         requirements = (ROOT / "src/ai-agent-orchestrator/requirements.lock").read_text(encoding="utf-8")
         self.assertIn("cryptography==50.0.2", requirements)
         self.assertIn("--hash=sha256:", requirements)
@@ -1470,6 +1475,11 @@ class Controls(unittest.TestCase):
             )
             runtime_stage = dockerfile.rsplit("\nFROM ", 1)[-1]
             self.assertIn("USER nonroot:nonroot", runtime_stage, service)
+
+    def test_orchestrator_runtime_omits_unused_python_installers(self):
+        dockerfile = (ROOT / "src/ai-agent-orchestrator/Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("rm -rf /usr/local/lib/python3.14/ensurepip/_bundled", dockerfile)
+        self.assertIn("/usr/local/lib/python3.14/site-packages/pip \\", dockerfile)
 
     def test_currencyservice_build_uses_headers_bundled_with_pinned_node_image(self):
         for service in ("currencyservice", "paymentservice"):

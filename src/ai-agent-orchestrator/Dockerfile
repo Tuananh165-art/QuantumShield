@@ -11,11 +11,16 @@ RUN set -eux; \
     for library in libbz2.so.1.0 libcrypto.so.3 libdb-5.3.so libffi.so.8 libgcc_s.so.1 libgdbm.so.6 liblzma.so.5 libncursesw.so.6 libpanelw.so.6 libreadline.so.8 libsqlite3.so.0 libssl.so.3 libstdc++.so.6 libtinfo.so.6 libzstd.so.1 libz.so.1; do \
       cp -L "/lib/x86_64-linux-gnu/${library}" "/runtime-libs/${library}"; \
     done; \
-    rm -f /usr/local/lib/python3.14/lib-dynload/_uuid*.so
+    rm -f /usr/local/lib/python3.14/lib-dynload/_uuid*.so; \
+    rm -rf /usr/local/lib/python3.14/ensurepip/_bundled \
+      /usr/local/lib/python3.14/site-packages/pip \
+      /usr/local/lib/python3.14/site-packages/pip-*.dist-info \
+      /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.14
 
 # Keep the build toolchain and Debian administration utilities out of the
-# runtime. The Python runtime was built on Debian 13, so its glibc ABI matches.
-FROM gcr.io/distroless/base-debian13:nonroot@sha256:90ec1ffea069bc956aefca8e868eaf22db7126950e25fc63913c07a5c518ec75
+# runtime. Chainguard's minimal glibc runtime is patched independently of the
+# Debian 13 base while remaining ABI-compatible with the Python build stage.
+FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:8d154854285799e1f29d173513103a977f92d5445dd67477cda6d81c63f6042d
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app PATH=/usr/local/bin:/usr/bin:/bin LD_LIBRARY_PATH=/usr/local/lib/python-shared
 COPY --from=build /usr/local/ /usr/local/
