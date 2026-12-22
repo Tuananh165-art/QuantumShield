@@ -2,7 +2,7 @@ module github.com/GoogleCloudPlatform/microservices-demo/src/productcatalogservi
 
 go 1.26.0
 
-toolchain go1.27.1
+toolchain go1.27.5
 
 require (
 	cloud.google.com/go/alloydbconn v1.19.1

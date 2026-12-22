@@ -2,7 +2,7 @@ module github.com/GoogleCloudPlatform/microservices-demo/src/shippingservice
 
 go 1.26.0
 
-toolchain go1.27.1
+toolchain go1.27.5
 
 require (
 	cloud.google.com/go/profiler v0.6.0
