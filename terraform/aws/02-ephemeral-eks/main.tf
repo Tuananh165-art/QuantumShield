@@ -1,6 +1,10 @@
 locals {
   name   = var.foundation.name
   issuer = trimprefix(aws_eks_cluster.demo.identity[0].oidc[0].issuer, "https://")
+  ebs_zone_b_subnet_id = one([
+    for subnet in data.aws_subnet.foundation : subnet.id
+    if subnet.availability_zone == "${var.foundation.region}b"
+  ])
   irsa_users = {
     cni        = "system:serviceaccount:kube-system:aws-node"
     ebs        = "system:serviceaccount:kube-system:ebs-csi-controller-sa"
@@ -23,6 +27,11 @@ locals {
     "198.41.200.13/32", "198.41.200.193/32", "198.41.200.33/32", "198.41.200.233/32", "198.41.200.53/32",
     "198.41.200.63/32", "198.41.200.113/32", "198.41.200.73/32", "198.41.200.43/32", "198.41.200.23/32",
   ])
+}
+
+data "aws_subnet" "foundation" {
+  for_each = toset(var.foundation.subnet_ids)
+  id       = each.value
 }
 
 data "aws_ssm_parameter" "github_egress_proxy_ami" {
@@ -488,7 +497,7 @@ resource "aws_eks_node_group" "spot" {
   instance_types  = ["m7i-flex.large"]
   ami_type        = "AL2023_x86_64_STANDARD"
   scaling_config {
-    min_size     = 2
+    min_size = 2
     # Keep worker capacity available in both configured AZs for EBS-backed pods.
     desired_size = 3
     max_size     = 3
@@ -508,6 +517,32 @@ resource "aws_eks_node_group" "spot" {
     aws_vpc_security_group_egress_rule.https, aws_vpc_security_group_egress_rule.private_endpoints,
     aws_vpc_endpoint.forensics, aws_vpc_endpoint.nodes
   ]
+}
+
+# Keep EBS-backed workloads schedulable in AZ 2b. The existing Spot node group
+# cannot fulfill its m7i-flex.large request there, so this diversified one-node
+# group adds capacity without replacing the existing node group.
+resource "aws_eks_node_group" "spot_ebs_zone_b" {
+  cluster_name    = aws_eks_cluster.demo.name
+  node_group_name = "${local.name}-spot-ebs-b"
+  node_role_arn   = aws_iam_role.worker.arn
+  subnet_ids      = [local.ebs_zone_b_subnet_id]
+  capacity_type   = "SPOT"
+  instance_types  = ["m7i-flex.large", "m6i.large", "m6a.large", "m7a.large"]
+  ami_type        = "AL2023_x86_64_STANDARD"
+
+  scaling_config {
+    min_size     = 1
+    desired_size = 1
+    max_size     = 1
+  }
+
+  launch_template {
+    id      = aws_launch_template.worker.id
+    version = aws_launch_template.worker.latest_version
+  }
+
+  depends_on = [aws_eks_node_group.spot]
 }
 
 resource "aws_eks_addon" "cni" {

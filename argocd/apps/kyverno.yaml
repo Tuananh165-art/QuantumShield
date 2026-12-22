@@ -23,16 +23,19 @@ spec:
         webhooksCleanup:
           image:
             tag: v1.20.0
-        # QuantumShield uses ValidatingPolicy only; it does not use MutatingPolicy,
-        # background generate/mutate-existing, cleanup policies, or CRD migration.
+        # QuantumShield uses ValidatingPolicy only; it does not use background
+        # generate/mutate-existing, cleanup policies, or CRD migration.
         crds:
-          groups:
-            policies:
-              # The project has no MutatingPolicy resources. Omitting this unused,
-              # oversized CRD avoids the Kubernetes metadata annotation limit.
-              mutatingpolicies: false
+          # The crds subchart owns the kyverno.io and reports CRDs.
+          annotations:
+            argocd.argoproj.io/sync-options: ServerSideApply=true,Replace=true
           migration:
             enabled: false
+        # The kyverno-api dependency owns policies.kyverno.io CRDs. Its own
+        # annotation value is required; crds.annotations does not reach it.
+        kyverno-api:
+          annotations:
+            argocd.argoproj.io/sync-options: ServerSideApply=true,Replace=true
         backgroundController:
           enabled: false
         cleanupController:
