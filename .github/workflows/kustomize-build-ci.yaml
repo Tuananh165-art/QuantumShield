@@ -41,9 +41,7 @@ jobs:
       - name: kustomize build tests
         run: |
           cd kustomize/tests
-          KUSTOMIZE_TESTS_SUBFOLDERS=$(ls -d */)
-          for test in $KUSTOMIZE_TESTS_SUBFOLDERS;
-          do
-              echo "## kustomize build for " + $test
-              kustomize build $test
+          for test in ./*/; do
+              printf '## kustomize build for %s\n' "$test"
+              kustomize build "$test"
           done

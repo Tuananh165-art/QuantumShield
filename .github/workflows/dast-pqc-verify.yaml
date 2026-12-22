@@ -109,7 +109,7 @@ jobs:
 
           hybrid_output="$tls_dir/hybrid.txt"
           hybrid_ok=false
-          for attempt in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if docker run --rm --network "container:$container" --read-only \
               --tmpfs /tmp:rw,noexec,nosuid,size=16m,mode=1777 --user "$uid:$gid" \
               --mount "type=bind,source=$tls_dir/tls.crt,target=/tmp/tls.crt,readonly" \
