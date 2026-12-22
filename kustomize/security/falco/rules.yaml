@@ -42,7 +42,8 @@
   condition: >-
     quantumshield_paymentservice and evt.type = connect and fd.typechar in (4, 6) and
     (evt.rawres >= 0 or evt.res = EINPROGRESS) and
-    fd.rport not in (53, 80, 443, 50051, 50052, 50053)
+    fd.rport != 53 and fd.rport != 80 and fd.rport != 443 and
+    fd.rport != 50051 and fd.rport != 50052 and fd.rport != 50053
   output: "Paymentservice connected on an uncommon remote port (namespace=%k8s.ns.name pod=%k8s.pod.name uid=%k8s.pod.uid)"
   priority: WARNING
   source: syscall

@@ -2172,7 +2172,9 @@ class Controls(unittest.TestCase):
         self.assertIn("/var/run/secrets/kubernetes.io/serviceaccount/token", credentials["condition"])
         self.assertIn("proc.name in", credentials["condition"])
         egress = by_name["QuantumShield payment uncommon outbound connection"]
-        self.assertIn("fd.rport not in", egress["condition"])
+        for allowed_port in (53, 80, 443, 50051, 50052, 50053):
+            self.assertIn(f"fd.rport != {allowed_port}", egress["condition"])
+        self.assertNotIn("not in", egress["condition"])
         for rule in syscall_rules:
             self.assertNotIn("evt.dir", rule["condition"])
             self.assertEqual(rule["priority"], "WARNING")
