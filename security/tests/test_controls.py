@@ -1009,11 +1009,12 @@ class Controls(unittest.TestCase):
             "docker build", "--read-only", "--user", "127.0.0.1:8443:8443",
             "X25519MLKEM768", "-groups X25519", "handshake failure",
             "-verify 3", "-verify_return_error", "-verify_hostname localhost", "-CAfile /tmp/tls.crt",
-            "nuclei_3.11.1_linux_amd64.zip", "-validate", "-duc", "-ni", "-insecure", "-vv",
+            "nuclei_3.11.1_linux_amd64.zip", "-validate", "-duc", "-ni", "-vv",
             "-jsonl", "if [ -s \"$nuclei_findings\" ]", "ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6",
             "security/nuclei/pqc-nginx.yaml", "https://127.0.0.1:8443",
         ):
             self.assertIn(required, handshake)
+        self.assertNotIn("-insecure", handshake)
         nuclei_template = read_yaml(ROOT / "security/nuclei/pqc-nginx.yaml")
         self.assertEqual(nuclei_template["id"], "qshield-nginx-exposure")
         self.assertIn("nginx/[0-9.]", json.dumps(nuclei_template))
@@ -2140,7 +2141,7 @@ class Controls(unittest.TestCase):
         payment_rule = next(rule for rule in payment_rules
                             if rule["rule"] == "QuantumShield payment honey-secret opened")
         payment_macro = next(rule for rule in rules if rule.get("macro") == "quantumshield_paymentservice")
-        self.assertIn("k8s.pod.label.app = paymentservice", payment_macro["condition"])
+        self.assertIn("k8s.pod.label[app] = paymentservice", payment_macro["condition"])
         self.assertIn("fd.name = /usr/src/app/.env.backup", payment_rule["condition"])
         self.assertIn("honey-secret", payment_rule["tags"])
         demo = (ROOT / "scripts/demo-attack.ps1").read_text(encoding="utf-8")

@@ -158,7 +158,7 @@ jobs:
             "$nuclei_dir/nuclei" -validate -duc -t security/nuclei/pqc-nginx.yaml
           HOME="$nuclei_home" XDG_CONFIG_HOME="$nuclei_home/.config" \
             "$nuclei_dir/nuclei" -u https://127.0.0.1:8443 -t security/nuclei/pqc-nginx.yaml \
-            -duc -ni -insecure -severity low,medium,high,critical -rl 5 -c 1 -timeout 5 -retries 0 \
+            -duc -ni -severity low,medium,high,critical -rl 5 -c 1 -timeout 5 -retries 0 \
             -jsonl -o "$nuclei_findings" -vv | tee "$nuclei_log"
           grep -Fq 'qshield-nginx-exposure' "$nuclei_log"
           if [ -s "$nuclei_findings" ]; then
