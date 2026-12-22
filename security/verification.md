@@ -4,7 +4,7 @@ The pull-request workflow checks out the merge revision with read-only repositor
 
 These source permissions do not prove the GitHub repository's organization settings. Before enabling the workflows, set default `GITHUB_TOKEN` permissions to read-only, protect `main` with required reviews/checks and no force-push or deletion, and restrict manual invocation of workflows with write or OIDC permissions. The inherited GCP release workflow was removed; AWS image publication remains an explicit operator-run local command and is not part of pull request CI.
 
-The IaC stage renders nine Kustomize outputs, including the separately deployed `security-ops` orchestrator/OTel overlay, and scans all rendered manifests plus Terraform configuration with Trivy. This catches workload risks that are outside the local aggregate overlay.
+The IaC stage renders nine Kustomize outputs, including the separately deployed `security-ops` orchestrator/OTel overlay, and scans all rendered manifests plus the AWS Terraform roots under `terraform/aws` with Trivy. The legacy `terraform/` root provisions the upstream GKE sample and is outside this AWS deployment gate; it needs its own GCP network configuration and scan before that separate stack is deployed.
 
 The separate DAST workflow builds a disposable NGINX image and verifies `X25519MLKEM768` negotiation plus certificate/hostname verification and classical-only rejection. It uploads a structured receipt bound to the Git revision and saved image-archive hash. The receipt is scoped to a CI-local container and does not claim the Kubernetes deployment, Ambient HBONE, or Cloudflare tunnel was verified.
 

@@ -723,6 +723,7 @@ class Controls(unittest.TestCase):
         iac_run = next(step for step in steps if step.get("id") == "iac")["run"]
         self.assertIn("trivy-kustomize.sarif", iac_run)
         self.assertIn("trivy-terraform.sarif", iac_run)
+        self.assertIn('"$PWD/terraform/aws:/src:ro"', iac_run)
         for overlay in (
             "kustomize/overlays/onprem",
             "kustomize/overlays/pqc-nginx",

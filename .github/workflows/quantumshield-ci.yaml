@@ -124,7 +124,7 @@ jobs:
           kustomize_scan_status=0
           terraform_scan_status=0
           docker run --rm -v "$RUNNER_TEMP/rendered:/src:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" config --format sarif --output /reports/trivy-kustomize.sarif --severity HIGH,CRITICAL --exit-code 1 /src || kustomize_scan_status=$?
-          docker run --rm -v "$PWD/terraform:/src:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" config --format sarif --output /reports/trivy-terraform.sarif --severity HIGH,CRITICAL --exit-code 1 /src || terraform_scan_status=$?
+          docker run --rm -v "$PWD/terraform/aws:/src:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" config --format sarif --output /reports/trivy-terraform.sarif --severity HIGH,CRITICAL --exit-code 1 /src || terraform_scan_status=$?
           if [ "$kustomize_scan_status" -ne 0 ] || [ "$terraform_scan_status" -ne 0 ]; then exit 1; fi
       - id: image
         name: 7. Build Go and orchestrator OCI images, scan and inventory their manifests
