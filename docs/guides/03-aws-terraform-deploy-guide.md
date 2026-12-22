@@ -343,7 +343,7 @@ The operator identity running the publisher and renderer needs image push/pull/d
    .\scripts\check-aws-cni-strict.ps1 -ClusterName $clusterName -Context $eksContext -Region $region -ExpectedAccountId $accountId -PreflightOnly
    ```
 
-   `kubectl diff` tráº£ khÃ¡c biá»‡t náº¿u policy hoáº·c namespace cÃ²n thiáº¿u/lá»‡ch, vÃ  lá»—i náº¿u API server tá»« chá»‘i dry-run. Operator cáº§n quyá»n Ä‘á»c vÃ  quyá»n PATCH/CREATE/UPDATE dry-run trÃªn cÃ¡c manifest nÃ y. Chá»‰ khi preflight PASS má»›i Ä‘áº·t `NETWORK_POLICY_ENFORCING_MODE=strict`, Ä‘á»£i DaemonSet rollout rá»“i cháº¡y verifier Ä‘áº§y Ä‘á»§. `set-aws-cni-strict.ps1` thá»±c hiá»‡n lá»‡nh `kubectl --context $eksContext -n kube-system set env daemonset/aws-node --containers=aws-node NETWORK_POLICY_ENFORCING_MODE=strict` sau khi tá»± cháº¡y láº¡i preflight, rá»“i chá» `rollout status daemonset/aws-node`; khÃ´ng cáº§n cháº¡y lá»‡nh Ä‘Ã³ riÃªng:
+   `kubectl diff` báo khác biệt nếu policy hoặc namespace còn thiếu/lệch và lỗi nếu API server từ chối dry-run. Operator cần quyền đọc và quyền PATCH/CREATE/UPDATE dry-run trên các manifest này. Chỉ khi preflight PASS mới chạy `set-aws-cni-strict.ps1`; script tự preflight lại, bật strict mode, chờ DaemonSet rollout rồi xác minh lần cuối. Không chạy riêng `kubectl set env`.
 
    ```powershell
    .\scripts\set-aws-cni-strict.ps1 -ClusterName $clusterName -Context $eksContext -Region $region -ExpectedAccountId $accountId
