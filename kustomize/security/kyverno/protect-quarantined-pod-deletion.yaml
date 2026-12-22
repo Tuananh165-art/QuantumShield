@@ -3,20 +3,26 @@ kind: ValidatingPolicy
 metadata:
   name: protect-quarantined-pod-deletion
 spec:
+  # This policy intentionally matches Pod DELETE only. Auto-generating it for
+  # controllers creates CEL match conditions that dereference `object` during
+  # DELETE admission, where only `oldObject` is available.
+  autogen:
+    podControllers:
+      controllers: []
   failurePolicy: Fail
   validationActions: [Deny]
   evaluation:
     background:
       enabled: false
   matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: boutique
     resourceRules:
       - apiGroups: ['']
         apiVersions: [v1]
         operations: [DELETE]
         resources: [pods]
-  matchConditions:
-    - name: boutique-pod-deletion
-      expression: oldObject != null && oldObject.metadata.namespace == 'boutique'
   validations:
     - expression: oldObject.metadata.?labels[?'quantumshield.io/network-state'].orValue('') != 'quarantined'
       message: Preserve quarantined Boutique Pods until the incident is closed and the Pod is released.
