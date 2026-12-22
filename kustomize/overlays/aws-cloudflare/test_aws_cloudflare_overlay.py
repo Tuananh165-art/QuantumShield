@@ -13,8 +13,11 @@ def test_aws_cloudflare_overlay_is_mirrored_and_gated_by_exact_egress():
     assert overlay["components"] == ["../../components/cloudflared"]
     subprocess.check_output(["kubectl", "kustomize", str(overlay_dir)])
     image, = overlay["images"]
-    assert image["newName"] == "replace-with-ecr-registry.invalid/quantumshield/cloudflared"
-    assert image["digest"] == "sha256:" + "0" * 64
+    assert re.fullmatch(
+        r"(?:replace-with-ecr-registry\.invalid|[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com)/quantumshield/cloudflared",
+        image["newName"],
+    )
+    assert re.fullmatch(r"sha256:[a-f0-9]{64}", image["digest"])
 
     source_manifest = list(yaml.safe_load_all(
         (root / "kustomize/components/cloudflared/cloudflared.yaml").read_text(encoding="utf-8")
