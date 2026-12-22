@@ -318,6 +318,16 @@ resource "aws_vpc_security_group_ingress_rule" "control_plane" {
   to_port                      = tonumber(each.key)
 }
 
+resource "aws_vpc_security_group_ingress_rule" "public_frontend_nodeport" {
+  count             = var.public_frontend_nodeport_enabled ? 1 : 0
+  security_group_id = aws_security_group.worker.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = 30443
+  to_port           = 30443
+  description       = "Public HTTPS storefront through the PQC NGINX gateway NodePort"
+}
+
 resource "aws_vpc_security_group_ingress_rule" "peers" {
   security_group_id            = aws_security_group.worker.id
   referenced_security_group_id = aws_security_group.worker.id

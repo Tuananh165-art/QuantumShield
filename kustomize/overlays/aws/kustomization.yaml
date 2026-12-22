@@ -5,6 +5,7 @@ resources:
   - ../security-ops
   - ../../components/pqc-nginx
   - ../../security/monitoring
+  - public-frontend.yaml
   - forensics-s3-egress.yaml
   - coredns-upstream-egress.yaml
   - ebs-csi-egress.yaml
@@ -72,6 +73,10 @@ patches:
             containers:
               - name: nginx
                 imagePullPolicy: IfNotPresent
+            volumes:
+              - name: config
+                configMap:
+                  name: qshield-pqc-nginx-public
   - target:
       group: apps
       version: v1

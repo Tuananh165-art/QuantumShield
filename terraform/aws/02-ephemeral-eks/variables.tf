@@ -100,6 +100,12 @@ variable "cloudflare_tunnel_egress_enabled" {
   default     = false
 }
 
+variable "public_frontend_nodeport_enabled" {
+  description = "Expose only the PQC HTTPS frontend gateway on public EKS worker nodes at TCP/30443."
+  type        = bool
+  default     = false
+}
+
 variable "operator_public_ipv4" {
   description = "Optional approved, globally routable operator IPv4 /32s. Selected non-public and special-purpose ranges are rejected. Empty leaves the Kubernetes endpoint private."
   type        = set(string)
