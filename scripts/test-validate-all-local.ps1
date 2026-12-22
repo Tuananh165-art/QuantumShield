@@ -58,8 +58,10 @@ if (!$validator.Contains('function Get-QsGitBashExecutable') -or
     !$validator.Contains("Invoke-LocalCheck 'AWS FinOps shell syntax' `$gitBash @('-n','scripts/lib/aws-finops.sh','scripts/aws-start.sh','scripts/aws-stop.sh')")) {
     throw 'Local validator must use Git Bash for syntax checks instead of a Windows WSL bash shim.'
 }
-if ($validator -notmatch "Invoke-LocalCheck 'Semgrep crypto rule fixtures' 'semgrep' @\(\s*'--metrics=off','--test','--config','security/semgrep/weak-crypto\.yaml','security/semgrep/tests'\s*\)") {
-    throw 'Local validator omits offline Semgrep crypto rule fixtures.'
+if (!$validator.Contains("'Semgrep crypto fixture scan' 'semgrep'") -or
+    !$validator.Contains("security/semgrep/verify_fixture_results.py") -or
+    !$validator.Contains("'--json'")) {
+    throw 'Local validator omits Semgrep JSON fixture verification.'
 }
 if ($validator -notmatch "Invoke-LocalCheck 'Falco rule validation' 'falco' @\('--validate','kustomize/security/falco/rules\.yaml'\)") {
     throw 'Local validator omits Falco rule syntax validation.'
