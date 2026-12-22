@@ -432,6 +432,10 @@ class Controls(unittest.TestCase):
                 "to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}],
                 "ports": [{"protocol": "TCP", "port": 443}],
             },
+            {
+                "to": [{"ipBlock": {"cidr": "10.42.0.254/32"}}],
+                "ports": [{"protocol": "TCP", "port": 3128}],
+            },
         ])
         kyverno_policy = read_yaml_documents(ROOT / "argocd/apps/02-kyverno-egress.yaml")[0]["spec"]
         self.assertEqual(kyverno_policy["policyTypes"], ["Egress"])
@@ -469,6 +473,15 @@ class Controls(unittest.TestCase):
                 "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
             },
             {"to": [{"ipBlock": {"cidr": "10.96.0.1/32"}}], "ports": [{"protocol": "TCP", "port": 443}]},
+            {
+                "to": [
+                    {"ipBlock": {"cidr": "10.42.0.118/32"}},
+                    {"ipBlock": {"cidr": "10.42.0.96/32"}},
+                    {"ipBlock": {"cidr": "10.42.1.243/32"}},
+                    {"ipBlock": {"cidr": "10.42.1.4/32"}},
+                ],
+                "ports": [{"protocol": "TCP", "port": 443}],
+            },
         ])
         argocd_values = read_yaml(ROOT / "argocd/bootstrap/helm-values.yaml")
         self.assertEqual(argocd_values["global"]["networkPolicy"]["create"], "false")
@@ -491,13 +504,17 @@ class Controls(unittest.TestCase):
         self.assertIn("-OutputPath $publishReportPath", aws_guide)
         self.assertIn("$release = Get-Content -LiteralPath $publishReportPath -Raw | ConvertFrom-Json", aws_guide)
         self.assertNotIn("Read-Host 'Enter the immutable qs-* tag printed by the image publisher'", aws_guide)
-        self.assertIn("redis@sha256:8096655e437712b07503796fb64d81359256cfcff0ab29d95a7da72863786efb", publisher)
-        self.assertIn("quay.io/argoproj/argocd:v3.6.4", publisher)
-        self.assertIn("cosign verify $argocdSourceImage", publisher)
+        self.assertIn(
+            "FROM redis@sha256:2bde1a2433be5f310d1be735ac9024348caee9e03de84e20f17bc324d8c04177",
+            (ROOT / "src/redis/Dockerfile").read_text(encoding="utf-8"),
+        )
+        self.assertIn("$argocdVersion = 'v3.6.7'", publisher)
+        self.assertIn("'verify', $argocdSourceImage", publisher)
+        self.assertIn("$argocdSourceDigests[0] -ne $argocdExpectedSignedDigest", publisher)
         self.assertIn("docker buildx imagetools inspect --raw $argocdSourceDigestImage", publisher)
-        self.assertIn("--prefer-index=false --tag $argocdReleaseImage", publisher)
+        self.assertIn("'build', '--pull', '--no-cache', '--platform', 'linux/amd64', '--tag', $argocdReleaseImage", publisher)
         self.assertIn("$argocdExpectedCopyDigest", publisher)
-        self.assertIn("$argocdRepositoryDigest -ne $argocdExpectedCopyDigest", publisher)
+        self.assertIn("Could not resolve the derived Argo CD ECR manifest digest.", publisher)
         self.assertIn("same immutable `$releaseTag`", aws_guide)
         self.assertIn("--set-string redis.image.tag=$releaseTag", aws_guide)
         self.assertIn("--set-string global.image.tag=$releaseTag", aws_guide)
@@ -806,19 +823,19 @@ class Controls(unittest.TestCase):
         self.assertIn("kyverno_repository_urls", publisher)
         self.assertIn("$expectedKyvernoRepositories", publisher)
         self.assertIn("argocd_repository_url", publisher)
-        self.assertIn("docker buildx imagetools create --prefer-index=false", publisher)
+        self.assertIn("must contain exactly one linux/amd64 image manifest", publisher)
         self.assertIn("docker buildx version", publisher)
         buildx_preflight = publisher.index("$buildxVersion = (& docker buildx version")
         terraform_state_read = publisher.index("$microservicesJson = & terraform")
         aws_caller_check = publisher.index("aws sts get-caller-identity")
         self.assertLess(buildx_preflight, terraform_state_read)
         self.assertLess(terraform_state_read, aws_caller_check)
-        self.assertIn("cosign verify $sourceImage", publisher)
+        self.assertIn("'verify', $argocdSourceImage", publisher)
         self.assertIn("certificate-identity-regexp", publisher)
         self.assertIn("COSIGN_REPOSITORY = 'ghcr.io/kyverno/signatures'", publisher)
         self.assertIn("$kyvernoVerifiedSources[$name] = $sourceDigestImage", publisher)
         self.assertIn("$existingMetadata.imageDetails[0].imageDigest -ne $releaseMetadata.imageDetails[0].imageDigest", publisher)
-        self.assertIn("all 22 exact digests", publisher)
+        self.assertIn("all 23 exact digests", publisher)
         for step in steps:
             if "uses" in step:
                 self.assertRegex(step["uses"], r"^[^@\s]+@[0-9a-f]{40}$", step["uses"])
@@ -1601,7 +1618,7 @@ class Controls(unittest.TestCase):
             self.assertIn("aws eks describe-addon-versions", guide)
             self.assertIn("--kubernetes-version 1.35", guide)
             self.assertIn("aws-ebs-csi-driver", guide)
-        self.assertIn("không dùng ngưỡng EBS CSI 1.58.0 làm khuyến nghị phiên bản", aws_guide)
+        self.assertIn("do not treat the EBS CSI minimum as a recommendation", aws_guide)
         self.assertIn("ngưỡng này không đủ", handover)
 
     def test_aws_finops_scripts_are_target_bound_and_interactive(self):
@@ -1664,13 +1681,13 @@ class Controls(unittest.TestCase):
         )
         self.assertIsNotNone(match, "monthly account budget resource is required")
         body = match.group("body")
-        self.assertEqual(len(re.findall(r"(?m)^  notification \{", body)), 2)
-        self.assertEqual(body.count('notification_type          = "ACTUAL"'), 2)
-        self.assertEqual(body.count('comparison_operator        = "GREATER_THAN"'), 2)
-        self.assertEqual(body.count('threshold_type             = "ABSOLUTE_VALUE"'), 2)
-        self.assertEqual(body.count("subscriber_email_addresses = [var.budget_email]"), 2)
-        for threshold in (5, 10):
-            self.assertRegex(body, rf"(?m)^    threshold\s*=\s*{threshold}\s*$")
+        self.assertIn("dynamic \"notification\"", body)
+        self.assertIn("for_each = toset([5, 10, var.monthly_budget_usd])", body)
+        self.assertEqual(body.count('notification_type          = "ACTUAL"'), 1)
+        self.assertEqual(body.count('comparison_operator        = "GREATER_THAN"'), 1)
+        self.assertEqual(body.count('threshold_type             = "ABSOLUTE_VALUE"'), 1)
+        self.assertIn("threshold                  = notification.value", body)
+        self.assertEqual(body.count("subscriber_email_addresses = [var.budget_email]"), 1)
 
     def test_core_agent_security_protocol_tests_cannot_silently_skip(self):
         tests = ROOT / "src/ai-agent-orchestrator/tests"
@@ -1730,7 +1747,7 @@ class Controls(unittest.TestCase):
         self.assertIn('regex("^vpc-[0-9a-f]{8,17}$", var.foundation.vpc_id)', variables)
         self.assertIn("length(distinct(var.foundation.subnet_ids)) == 2", variables)
         self.assertIn('regex("^arn:aws:kms:${var.foundation.region}:', variables)
-        self.assertIn("length(distinct(var.foundation.image_repository_arns)) == 22", variables)
+        self.assertIn("length(distinct(var.foundation.image_repository_arns)) == 23", variables)
         self.assertIn("|argocd|", variables)
         self.assertIn("kyverno/(background-controller|cleanup-controller|kyverno|kyverno-cli|kyvernopre|readiness-checker|reports-controller)", variables)
         self.assertIn("grafana|", variables)
@@ -1752,7 +1769,9 @@ class Controls(unittest.TestCase):
         self.assertIn("retention_days                = var.retention_days", foundation)
         self.assertIn("retention_days                = number", variables)
         self.assertIn("floor(var.foundation.retention_days) == var.foundation.retention_days", variables)
-        self.assertIn('default     = "602401143452"', (ROOT / "terraform/aws/01-persistent/variables.tf").read_text(encoding="utf-8"))
+        addon_registry_variable = (ROOT / "terraform/aws/01-persistent/variables.tf").read_text(encoding="utf-8")
+        self.assertIn('variable "eks_addon_registry_account_id"', addon_registry_variable)
+        self.assertNotIn('default     = "602401143452"', addon_registry_variable)
 
     def test_trivy_terraform_exceptions_are_narrow_and_documented(self):
         foundation = (ROOT / "terraform/aws/01-persistent/main.tf").read_text(encoding="utf-8")
@@ -1781,16 +1800,20 @@ class Controls(unittest.TestCase):
         self.assertEqual(app["spec"]["source"]["targetRevision"], "3.10.0")
         self.assertEqual(
             app["spec"]["source"]["helm"]["valuesObject"]["global"]["image"]["registry"],
-            "REPLACE_WITH_ECR_REGISTRY/quantumshield",
+            "310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield",
         )
-        self.assertEqual(app["spec"]["source"]["repoURL"], "REPLACE_WITH_ECR_CHART_REPOSITORY")
+        self.assertEqual(
+            app["spec"]["source"]["repoURL"],
+            "310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield",
+        )
         self.assertEqual(app["spec"]["source"]["chart"], "kyverno")
         self.assertEqual(app["spec"]["source"]["helm"]["valuesObject"]["test"]["image"]["tag"], "v1.20.0")
         self.assertEqual(app["spec"]["source"]["helm"]["valuesObject"]["webhooksCleanup"]["image"]["tag"], "v1.20.0")
         publisher = (ROOT / "scripts/publish-aws-ecr-images.ps1").read_text(encoding="utf-8")
         self.assertIn("$kyvernoChartSha256 = '55961392dc0821eb367323f0e9585c061dd4407ef7ada921bd56ea1642c2a301'", publisher)
-        self.assertIn('helm registry login $registry --username AWS --password-stdin', publisher)
-        self.assertIn('helm pull "oci://$registry/quantumshield/kyverno"', publisher)
+        self.assertIn("function Invoke-QsHelm([string[]]$Arguments)", publisher)
+        self.assertIn("Set-QsRegistryAuthConfig -Path $helmRegistryConfig -Registry $registry -Password $registryPassword", publisher)
+        self.assertIn("'pull', \"oci://$Registry/quantumshield/kyverno\", '--version', $ChartVersion", publisher)
         credential_docs = list(yaml.safe_load_all((ROOT / "argocd/bootstrap/kyverno-ecr-credentials.yaml").read_text(encoding="utf-8")))
         service_account, role, binding, repository_secret, cronjob = credential_docs
         self.assertEqual(repository_secret["stringData"]["url"], app["spec"]["source"]["repoURL"])
@@ -1947,10 +1970,10 @@ class Controls(unittest.TestCase):
         renderer = (ROOT / "scripts/render-aws-deployment.ps1").read_text(encoding="utf-8")
         aws_guide = (ROOT / "docs/guides/03-aws-terraform-deploy-guide.md").read_text(encoding="utf-8")
         self.assertIn("$expectedImages = @(", renderer)
-        self.assertIn("exact 22 expected ECR image references", renderer)
+        self.assertIn("exact 23 expected ECR image references", renderer)
         for image in (
             "ai-agent-orchestrator", "argocd", "cartservice", "checkoutservice", "cloudflared",
-            "currencyservice", "emailservice", "frontend", "grafana", "paymentservice",
+            "currencyservice", "emailservice", "frontend", "grafana", "paymentservice", "pqc-nginx",
             "productcatalogservice", "prometheus", "recommendationservice", "redis",
             "shippingservice", "kyverno/background-controller", "kyverno/cleanup-controller",
             "kyverno/kyverno", "kyverno/kyverno-cli", "kyverno/kyvernopre",
@@ -2268,7 +2291,10 @@ class Controls(unittest.TestCase):
         self.assertIn('span.set_attribute("http.route", route.path)', telemetry)
         self.assertNotIn("request.url", telemetry)
         self.assertIn('{"/healthz", "/readyz", "/metrics"}', telemetry)
-        self.assertIn("--no-access-log", orchestrator["args"][0])
+        self.assertEqual(
+            orchestrator["command"],
+            ["/usr/local/bin/python3.14", "-m", "qshield.serve_api"],
+        )
         self.assertIn("access_log=False", transport)
         self.assertEqual(orchestrator["readinessProbe"]["httpGet"]["path"], "/readyz")
         self.assertIn("record_exception=False", telemetry)
@@ -2292,7 +2318,7 @@ class Controls(unittest.TestCase):
         )
         self.assertIn("verbosity: basic", collector["data"]["config.yaml"])
         self.assertIn("exporters: [debug]", collector["data"]["config.yaml"])
-        self.assertEqual(aws_overlay.count("$patch: delete"), 4)
+        self.assertEqual(aws_overlay.count("$patch: delete"), 6)
         self.assertIn("OTEL_EXPORTER_OTLP_ENDPOINT", aws_overlay)
 
     def test_mcp_http_transport_requires_per_service_bearer_auth(self):

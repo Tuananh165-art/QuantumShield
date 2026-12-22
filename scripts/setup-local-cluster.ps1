@@ -153,7 +153,8 @@ try {
 
     $kubectl = Get-Command kubectl
     $bootstrapRbacReady = $false
-    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    $bootstrapRbacDeadline = [DateTime]::UtcNow.AddMinutes(3)
+    while ([DateTime]::UtcNow -lt $bootstrapRbacDeadline) {
         $previousErrorActionPreference = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         try {
@@ -173,7 +174,7 @@ try {
         Start-Sleep -Seconds 2
     }
     if (!$bootstrapRbacReady) {
-        throw 'Kubernetes bootstrap RBAC did not become ready within 60 seconds; cluster was left in place for inspection.'
+        throw 'Kubernetes bootstrap RBAC did not become ready within 180 seconds; cluster was left in place for inspection.'
     }
 
     & $helm.Source install cilium $chartReference `
