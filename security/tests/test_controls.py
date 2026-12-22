@@ -1354,17 +1354,10 @@ class Controls(unittest.TestCase):
     def test_offline_validator_runs_local_semgrep_crypto_fixtures(self):
         validator = (ROOT / "scripts/validate-all-local.ps1").read_text(encoding="utf-8")
         workflow = (WORKFLOWS / "quantumshield-ci.yaml").read_text(encoding="utf-8")
-        semgrep_check = (
-            "Invoke-LocalCheck 'Semgrep crypto rule fixtures' 'semgrep' "
-            "@('--metrics=off','--test','--config','security/semgrep/weak-crypto.yaml',"
-            "'security/semgrep/tests')"
-        )
-
-        self.assertIn(
-            re.sub(r"\s+", "", semgrep_check),
-            re.sub(r"\s+", "", validator),
-        )
-        self.assertIn("--metrics=off --test --config security/semgrep/weak-crypto.yaml", workflow)
+        self.assertIn("verify_fixture_results.py", validator)
+        self.assertIn("'--json'", validator)
+        self.assertIn("semgrep scan --metrics=off --json --config security/semgrep/weak-crypto.yaml", workflow)
+        self.assertIn("verify_fixture_results.py", workflow)
 
     def test_offline_validator_scans_source_dependencies_without_db_updates(self):
         validator = (ROOT / "scripts/validate-all-local.ps1").read_text(encoding="utf-8")
