@@ -16,12 +16,9 @@ spec:
   matchConditions:
     - name: boutique-pods
       expression: object.metadata.namespace == 'boutique'
-  variables:
-    - name: policies
-      expression: resource.List('networking.k8s.io/v1', 'networkpolicies', 'boutique').items
   validations:
     - expression: >-
-        variables.policies.exists(p,
+        dyn(resource.List('networking.k8s.io/v1', 'networkpolicies', 'boutique').items).exists(p,
         p.metadata.name == 'default-deny' &&
         size(p.spec.podSelector.?matchLabels.orValue({})) == 0 &&
         size(p.spec.podSelector.?matchExpressions.orValue([])) == 0 &&

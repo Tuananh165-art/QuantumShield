@@ -21,7 +21,7 @@ results:
   - {isValidatingPolicy: true, policy: protect-network-state, resources: [unsafe-init], kind: Pod, result: fail}
   - {isValidatingPolicy: true, policy: require-active-service-selector, resources: [bypass], kind: Service, result: fail}
   - {isValidatingPolicy: true, policy: require-active-service-selector, resources: [active-service], kind: Service, result: pass}
-  - {isValidatingPolicy: true, policy: protect-network-policies, resources: [admission-default-deny], kind: NetworkPolicy, result: pass}
+  - {isValidatingPolicy: true, policy: protect-network-policies, resources: [default-deny], kind: NetworkPolicy, result: pass}
   - {isValidatingPolicy: true, policy: protect-network-policies, resources: [allow-active], kind: NetworkPolicy, result: pass}
   - {isValidatingPolicy: true, policy: protect-network-policies, resources: [select-quarantined], kind: NetworkPolicy, result: fail}
   - {isValidatingPolicy: true, policy: protect-quarantined-pod-deletion, resources: [quarantined-delete], kind: Pod, operation: DELETE, result: fail}
