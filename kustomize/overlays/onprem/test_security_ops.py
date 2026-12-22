@@ -15,12 +15,12 @@ def test_security_ops_manifests():
         (8080, 8000, 8001, 8002, 8003, 8004),
     ))
     commands = {
-        "ai-agent-orchestrator": ["/bin/sh", "-c"],
-        "k8s-mcp": ["python", "-m", "qshield.mcp.k8s_server"],
-        "forensics-mcp": ["python", "-m", "qshield.mcp.forensics_server"],
-        "github-mcp": ["python", "-m", "qshield.mcp.github_server"],
-        "containment-mcp": ["python", "-m", "qshield.mcp.containment_server"],
-        "trivy-mcp": ["python", "-m", "qshield.mcp.trivy_server"],
+        "ai-agent-orchestrator": ["/usr/local/bin/python3.14", "-m", "qshield.serve_api"],
+        "k8s-mcp": ["/usr/local/bin/python3.14", "-m", "qshield.mcp.k8s_server"],
+        "forensics-mcp": ["/usr/local/bin/python3.14", "-m", "qshield.mcp.forensics_server"],
+        "github-mcp": ["/usr/local/bin/python3.14", "-m", "qshield.mcp.github_server"],
+        "containment-mcp": ["/usr/local/bin/python3.14", "-m", "qshield.mcp.containment_server"],
+        "trivy-mcp": ["/usr/local/bin/python3.14", "-m", "qshield.mcp.trivy_server"],
     }
     assert len(set(tuple(command) for command in commands.values())) == len(commands)
     api_clients = {"k8s-mcp", "forensics-mcp", "containment-mcp"}
@@ -37,9 +37,7 @@ def test_security_ops_manifests():
         container = next(container for container in pod["containers"] if container["name"] == "server")
         assert container["command"] == commands[name]
         if name == "ai-agent-orchestrator":
-            assert container["args"] == [
-                "umask 077; exec uvicorn qshield.api:app --host 0.0.0.0 --port 8080 --no-access-log"
-            ]
+            assert container.get("args", []) == []
             env = {item["name"]: item for item in container["env"]}
             mcp_names = ("k8s-mcp", "forensics-mcp", "github-mcp", "containment-mcp", "trivy-mcp")
             assert {key: env[f"QS_{key.upper().replace('-', '_')}_TOKEN"]["valueFrom"]["secretKeyRef"]
