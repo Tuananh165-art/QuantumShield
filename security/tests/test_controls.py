@@ -1356,7 +1356,8 @@ class Controls(unittest.TestCase):
         workflow = (WORKFLOWS / "quantumshield-ci.yaml").read_text(encoding="utf-8")
         self.assertIn("verify_fixture_results.py", validator)
         self.assertIn("'--json'", validator)
-        self.assertIn("semgrep scan --metrics=off --json --config security/semgrep/weak-crypto.yaml", workflow)
+        self.assertIn("security/semgrep/tests/weak-crypto.go,target=/fixture/weak-crypto.go,readonly", workflow)
+        self.assertIn("semgrep scan --metrics=off --json --config /fixture/weak-crypto.yaml /fixture/weak-crypto.go", workflow)
         self.assertIn("verify_fixture_results.py", workflow)
 
     def test_offline_validator_scans_source_dependencies_without_db_updates(self):

@@ -68,7 +68,11 @@ jobs:
         run: |
           semgrep_test_status=0
           semgrep_scan_status=0
-          docker run --rm -v "$PWD:/src:ro" -w /src "$SEMGREP" semgrep scan --metrics=off --json --config security/semgrep/weak-crypto.yaml security/semgrep/tests/ > "$RUNNER_TEMP/semgrep-fixtures.json" || semgrep_test_status=$?
+          docker run --rm \
+            --mount "type=bind,source=$PWD/security/semgrep/tests/weak-crypto.go,target=/fixture/weak-crypto.go,readonly" \
+            --mount "type=bind,source=$PWD/security/semgrep/weak-crypto.yaml,target=/fixture/weak-crypto.yaml,readonly" \
+            "$SEMGREP" semgrep scan --metrics=off --json --config /fixture/weak-crypto.yaml /fixture/weak-crypto.go \
+            > "$RUNNER_TEMP/semgrep-fixtures.json" || semgrep_test_status=$?
           python security/semgrep/verify_fixture_results.py "$RUNNER_TEMP/semgrep-fixtures.json" || semgrep_test_status=$?
           docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" -w /src "$SEMGREP" semgrep scan --metrics=off --error --strict --sarif --sarif-output=/reports/semgrep.sarif --config security/semgrep/weak-crypto.yaml src/ || semgrep_scan_status=$?
           if [ "$semgrep_test_status" -ne 0 ] || [ "$semgrep_scan_status" -ne 0 ]; then exit 1; fi

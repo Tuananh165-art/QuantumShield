@@ -316,11 +316,15 @@ try {
     )
     Invoke-LocalCheck 'Security contract tests' 'python' @('-m','unittest','discover','-s','security/tests')
     Invoke-LocalCheck 'Secret scan (redacted)' 'gitleaks' @('dir','--redact','.')
-    $semgrepFixtureReport = Join-Path $env:TEMP ('qshield-semgrep-fixtures-' + [guid]::NewGuid().ToString('N') + '.json')
+    $semgrepFixtureDir = Join-Path $env:TEMP ('qshield-semgrep-fixture-' + [guid]::NewGuid().ToString('N'))
+    $semgrepFixtureReport = Join-Path $semgrepFixtureDir 'report.json'
     try {
+        New-Item -ItemType Directory -Path $semgrepFixtureDir -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $root 'security/semgrep/tests/weak-crypto.go') `
+            -Destination (Join-Path $semgrepFixtureDir 'weak-crypto.go')
         Invoke-LocalCheck 'Semgrep crypto fixture scan' 'semgrep' @(
             'scan','--metrics=off','--json','--config','security/semgrep/weak-crypto.yaml',
-            '--output',$semgrepFixtureReport,'security/semgrep/tests'
+            '--output',$semgrepFixtureReport,(Join-Path $semgrepFixtureDir 'weak-crypto.go')
         )
         if (Test-Path -LiteralPath $semgrepFixtureReport) {
             Invoke-LocalCheck 'Semgrep crypto fixture assertions' 'python' @(
@@ -330,7 +334,7 @@ try {
             Add-Result 'Semgrep crypto fixture assertions' 'BLOCKED' 'Semgrep did not create its JSON fixture report.'
         }
     } finally {
-        Remove-Item -LiteralPath $semgrepFixtureReport -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $semgrepFixtureDir -Recurse -Force -ErrorAction SilentlyContinue
     }
     Invoke-LocalCheck 'Falco rule validation' 'falco' @('--validate','kustomize/security/falco/rules.yaml')
     Invoke-LocalCheck 'Semgrep crypto source scan' 'semgrep' @(
