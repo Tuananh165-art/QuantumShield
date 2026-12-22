@@ -176,14 +176,16 @@ $orchestratorDockerfile = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\
 if (!$orchestratorDockerfile.Contains('python:3.14.11-slim-trixie@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76')) {
     throw 'The AI agent orchestrator must use the pinned Python 3.14 build image.'
 }
-if (!$orchestratorDockerfile.Contains('gcr.io/distroless/base-debian13:nonroot@sha256:90ec1ffea069bc956aefca8e868eaf22db7126950e25fc63913c07a5c518ec75') -or
+if (!$orchestratorDockerfile.Contains('cgr.dev/chainguard/glibc-dynamic:latest@sha256:8d154854285799e1f29d173513103a977f92d5445dd67477cda6d81c63f6042d') -or
     !$orchestratorDockerfile.Contains('libsqlite3.so.0') -or
     !$orchestratorDockerfile.Contains('libstdc++.so.6') -or
     !$orchestratorDockerfile.Contains('rm -f /usr/local/lib/python3.14/lib-dynload/_uuid*.so') -or
+    !$orchestratorDockerfile.Contains('rm -rf /usr/local/lib/python3.14/ensurepip/_bundled') -or
+    !$orchestratorDockerfile.Contains('/usr/local/lib/python3.14/site-packages/pip') -or
     !$orchestratorDockerfile.Contains('LD_LIBRARY_PATH=/usr/local/lib/python-shared') -or
     !$orchestratorDockerfile.Contains('COPY --from=build /usr/local/ /usr/local/') -or
     !$orchestratorDockerfile.Contains('ENTRYPOINT ["/usr/local/bin/python3.14"]')) {
-    throw 'The AI agent orchestrator must use the pinned distroless Python 3.14 runtime without Debian administration utilities.'
+    throw 'The AI agent orchestrator must use the pinned minimal glibc Python 3.14 runtime without bundled Python installation tools.'
 }
 $securityOpsManifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\kustomize\overlays\security-ops\security-ops.yaml') -Raw
 if ($securityOpsManifest.Contains('/bin/sh') -or
