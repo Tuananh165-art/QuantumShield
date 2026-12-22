@@ -489,7 +489,8 @@ resource "aws_eks_node_group" "spot" {
   ami_type        = "AL2023_x86_64_STANDARD"
   scaling_config {
     min_size     = 2
-    desired_size = 2
+    # Keep worker capacity available in both configured AZs for EBS-backed pods.
+    desired_size = 3
     max_size     = 3
   }
   launch_template {
