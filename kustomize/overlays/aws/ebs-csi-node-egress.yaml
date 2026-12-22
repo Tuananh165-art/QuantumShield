@@ -1,0 +1,41 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ebs-csi-node-egress
+  namespace: kube-system
+  annotations:
+    quantumshield.io/aws-region: "ap-southeast-2"
+spec:
+  podSelector:
+    matchLabels:
+      app: ebs-csi-node
+      app.kubernetes.io/name: aws-ebs-csi-driver
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 10.96.0.1/32
+        - ipBlock:
+            cidr: 10.42.0.118/32
+        - ipBlock:
+            cidr: 10.42.0.96/32
+        - ipBlock:
+            cidr: 10.42.1.243/32
+        - ipBlock:
+            cidr: 10.42.1.4/32
+      ports:
+        - protocol: TCP
+          port: 443
