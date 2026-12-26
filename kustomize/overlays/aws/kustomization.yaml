@@ -44,7 +44,7 @@ images:
     digest: sha256:5b0aa13b6e1a9307aeac91c906150d5e75b5bd6fbcb6f6a4f1ce6d7b5a98e438
   - name: quantumshield/ai-agent-orchestrator
     newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/ai-agent-orchestrator
-    digest: sha256:8e899052a765a742eade3eb1e227d6397e83ffc63d327d3f686cb4d65f6a5c44
+    digest: sha256:b76923e4ba1f5bcb44304d6a26c2fa56486df57a4d9c8a7c04f3b04c73b9339f
   - name: quantumshield/pqc-nginx
     newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/pqc-nginx
     digest: sha256:e1bd2b2f7bff0351509f44b98377ce8f3cbf64a1d88b4bfdacbad9a3e59a47e9
