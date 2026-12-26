@@ -169,9 +169,10 @@ try {
             $lastRoleOutput = @(& $kubectl.Source --kubeconfig $KubeconfigPath --context $context get clusterrole cluster-admin -o name 2>&1)
             $lastRoleExitCode = $LASTEXITCODE
             if ($lastRoleExitCode -eq 0 -and ($lastRoleOutput -join [Environment]::NewLine).Trim() -ceq 'clusterrole.rbac.authorization.k8s.io/cluster-admin') {
-                $lastAuthorizationOutput = @(& $kubectl.Source --kubeconfig $KubeconfigPath --context $context auth can-i get nodes 2>&1)
+                # Suppress kubectl's benign cluster-scope warning; authorization is determined by its exit code.
+                $lastAuthorizationOutput = @(& $kubectl.Source --kubeconfig $KubeconfigPath --context $context auth can-i get nodes --quiet 2>&1)
                 $lastAuthorizationExitCode = $LASTEXITCODE
-                if ($lastAuthorizationExitCode -eq 0 -and ($lastAuthorizationOutput -join [Environment]::NewLine).Trim() -ceq 'yes') {
+                if ($lastAuthorizationExitCode -eq 0) {
                     $bootstrapRbacReady = $true
                     break
                 }
