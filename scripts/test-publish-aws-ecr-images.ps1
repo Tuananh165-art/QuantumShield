@@ -167,6 +167,13 @@ if (!$publisherSource.Contains("'redis', 'grafana', 'emailservice'") -or
     !$publisherSource.Contains("findings:imageScanFindings.findings[].{name:name,severity:severity}")) {
     throw 'The Prometheus derivative must use pinned distroless with a scannable single-platform manifest and shared-volume group.'
 }
+$grafanaDockerfile = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\src\grafana\Dockerfile') -Raw
+if ($publisherSource.Contains('$grafanaSourceImage = $monitoringSourceImages.grafana') -or
+    $publisherSource.Contains('Could not push the pinned Grafana image to ECR.') -or
+    !$grafanaDockerfile.Contains('grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2') -or
+    !$grafanaDockerfile.Contains('RUN apk upgrade --no-cache')) {
+    throw 'Grafana must be built and pushed exactly once from the pinned hardened Dockerfile.'
+}
 $cartserviceDockerfile = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\src\cartservice\src\Dockerfile') -Raw
 if (!$cartserviceDockerfile.Contains('sdk:10.0.405-noble@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e') -or
     !$cartserviceDockerfile.Contains('runtime-deps:10.0.16-noble-chiseled@sha256:60f122b04983d628ade272415da828786a987d929162c9e73c7e7baf6a8c2871')) {

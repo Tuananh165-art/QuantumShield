@@ -730,14 +730,9 @@ if ($Publish) {
     )
     if ($prometheusBuild.ExitCode -ne 0) { throw 'Prometheus distroless image build or push failed.' }
 
-    $grafanaSourceImage = $monitoringSourceImages.grafana
-    $grafanaPull = Invoke-QsDocker -Arguments @('pull', '--platform', 'linux/amd64', $grafanaSourceImage)
-    if ($grafanaPull.ExitCode -ne 0) { throw 'Could not pull the pinned Grafana source image for linux/amd64.' }
-    $grafanaReleaseImage = "$($allRepositories['grafana']):$tag"
-    $grafanaTag = Invoke-QsDocker -Arguments @('tag', $grafanaSourceImage, $grafanaReleaseImage)
-    if ($grafanaTag.ExitCode -ne 0) { throw 'Could not tag the pinned Grafana source image for ECR.' }
-    $grafanaPush = Invoke-QsDocker -Arguments @('push', $grafanaReleaseImage)
-    if ($grafanaPush.ExitCode -ne 0) { throw 'Could not push the pinned Grafana image to ECR.' }
+    # Skaffold already builds and pushes Grafana from src/grafana/Dockerfile
+    # above, applying the pinned Alpine package updates. Do not push the
+    # unmodified upstream image to the same immutable release tag a second time.
 
     foreach ($name in $expectedTunnelRepositories) {
         $sourceImage = $tunnelSourceImages[$name]
