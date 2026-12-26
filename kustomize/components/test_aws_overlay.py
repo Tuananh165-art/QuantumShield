@@ -205,6 +205,11 @@ def test_aws_overlay_deploys_pqc_nginx_from_its_immutable_ecr_digest():
         container["image"],
     )
     assert container["imagePullPolicy"] == "IfNotPresent"
+    config_volume = next(
+        volume for volume in deployment["spec"]["template"]["spec"]["volumes"]
+        if volume.get("name") == "config"
+    )
+    assert config_volume["configMap"]["name"] == "qshield-pqc-nginx"
     assert deployment["spec"]["template"]["spec"]["volumes"][-2]["secret"]["secretName"] == "qshield-pqc-tls"
     assert any(
         item.get("kind") == "Service"

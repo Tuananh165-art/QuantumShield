@@ -73,10 +73,6 @@ patches:
             containers:
               - name: nginx
                 imagePullPolicy: IfNotPresent
-            volumes:
-              - name: config
-                configMap:
-                  name: qshield-pqc-nginx-public
   - target:
       group: apps
       version: v1
