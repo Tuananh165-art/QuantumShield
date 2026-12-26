@@ -15,6 +15,8 @@ foreach ($required in @('get clusters', 'Test-Path -LiteralPath $KubeconfigPath'
         '$bootstrapRbacDeadline = [DateTime]::UtcNow.AddMinutes(3)', 'while ([DateTime]::UtcNow -lt $bootstrapRbacDeadline)',
         'within 180 seconds', 'get clusterrole cluster-admin -o name',
         'auth can-i get nodes', 'Start-Sleep -Seconds 2',
+        '$lastRoleExitCode = -1', '$lastAuthorizationExitCode = -1',
+        'clusterrole exit=$lastRoleExitCode', 'auth-can-i exit=$lastAuthorizationExitCode',
         'version --client -o json', 'kubectl must be Kubernetes 1.34, 1.35, or 1.36',
         "kind v0.33.0 is required", "Cosign v3.1.6 is required", "Helm v4.3.3 is required",
         "kind v0\.33\.0", "v3\.1\.6", "v4\.3\.3",

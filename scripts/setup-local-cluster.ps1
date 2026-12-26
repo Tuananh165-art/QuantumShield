@@ -153,17 +153,25 @@ try {
 
     $kubectl = Get-Command kubectl
     $bootstrapRbacReady = $false
+    $lastRoleExitCode = -1
+    $lastRoleOutput = @()
+    $lastAuthorizationExitCode = -1
+    $lastAuthorizationOutput = @()
     $bootstrapRbacDeadline = [DateTime]::UtcNow.AddMinutes(3)
     while ([DateTime]::UtcNow -lt $bootstrapRbacDeadline) {
+        $lastRoleOutput = @()
+        $lastRoleExitCode = -1
+        $lastAuthorizationOutput = @()
+        $lastAuthorizationExitCode = -1
         $previousErrorActionPreference = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         try {
-            $roleOutput = @(& $kubectl.Source --kubeconfig $KubeconfigPath --context $context get clusterrole cluster-admin -o name 2>&1)
-            $roleExitCode = $LASTEXITCODE
-            if ($roleExitCode -eq 0 -and ($roleOutput -join [Environment]::NewLine).Trim() -ceq 'clusterrole.rbac.authorization.k8s.io/cluster-admin') {
-                $authorizationOutput = @(& $kubectl.Source --kubeconfig $KubeconfigPath --context $context auth can-i get nodes 2>&1)
-                $authorizationExitCode = $LASTEXITCODE
-                if ($authorizationExitCode -eq 0 -and ($authorizationOutput -join [Environment]::NewLine).Trim() -ceq 'yes') {
+            $lastRoleOutput = @(& $kubectl.Source --kubeconfig $KubeconfigPath --context $context get clusterrole cluster-admin -o name 2>&1)
+            $lastRoleExitCode = $LASTEXITCODE
+            if ($lastRoleExitCode -eq 0 -and ($lastRoleOutput -join [Environment]::NewLine).Trim() -ceq 'clusterrole.rbac.authorization.k8s.io/cluster-admin') {
+                $lastAuthorizationOutput = @(& $kubectl.Source --kubeconfig $KubeconfigPath --context $context auth can-i get nodes 2>&1)
+                $lastAuthorizationExitCode = $LASTEXITCODE
+                if ($lastAuthorizationExitCode -eq 0 -and ($lastAuthorizationOutput -join [Environment]::NewLine).Trim() -ceq 'yes') {
                     $bootstrapRbacReady = $true
                     break
                 }
@@ -174,7 +182,11 @@ try {
         Start-Sleep -Seconds 2
     }
     if (!$bootstrapRbacReady) {
-        throw 'Kubernetes bootstrap RBAC did not become ready within 180 seconds; cluster was left in place for inspection.'
+        $roleDiagnostic = (@($lastRoleOutput | ForEach-Object { "$($_)".Trim() } | Where-Object { $_ }) -join ' ')
+        $authorizationDiagnostic = (@($lastAuthorizationOutput | ForEach-Object { "$($_)".Trim() } | Where-Object { $_ }) -join ' ')
+        if ($roleDiagnostic.Length -gt 200) { $roleDiagnostic = $roleDiagnostic.Substring(0, 200) }
+        if ($authorizationDiagnostic.Length -gt 200) { $authorizationDiagnostic = $authorizationDiagnostic.Substring(0, 200) }
+        throw "Kubernetes bootstrap RBAC did not become ready within 180 seconds; cluster was left in place for inspection. Last probes: clusterrole exit=$lastRoleExitCode output='$roleDiagnostic'; auth-can-i exit=$lastAuthorizationExitCode output='$authorizationDiagnostic'."
     }
 
     & $helm.Source install cilium $chartReference `
