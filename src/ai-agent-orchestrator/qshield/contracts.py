@@ -78,6 +78,11 @@ class RCAReport(BaseModel):
     evidence_refs: list[str] = Field(max_length=20)
     uncertainty: list[str] = Field(max_length=20)
     recommended_action: Literal["observe", "isolate_pod"]
+    analysis_source: Literal["deterministic_local", "deepseek", "local_fallback"] = "deterministic_local"
+    analysis_model: str | None = Field(default=None, max_length=64)
+    ai_summary: str | None = Field(default=None, max_length=1_000)
+    ai_findings: list[str] = Field(default_factory=list, max_length=8)
+    ai_uncertainty: list[str] = Field(default_factory=list, max_length=5)
 
 
 class ApprovalDecision(BaseModel):

@@ -464,6 +464,165 @@ async def test_investigation_reads_exact_uid_and_digest_bound_trivy_report():
 
 
 @pytest.mark.asyncio
+async def test_deepseek_is_synthetic_only_and_advisory_context_has_no_identifiers():
+    from qshield.llm import DeepSeekNarrative, LLMSettings
+    from qshield.runtime import IncidentWorkflow
+
+    target = {
+        "cluster": "local", "namespace": "boutique", "name": "payment-0",
+        "uid": "4b4063d7-83b9-4cf7-bb92-7dce02ae96fb", "resource_version": "12",
+    }
+    digest = "sha256:" + "a" * 64
+    pod_item = {"name": "pod", "source": "kubernetes_api", "status": "collected",
+                "size": 128, "truncated": False, "sha256": "c" * 64}
+
+    class Provider:
+        def __init__(self):
+            self.contexts = []
+
+        async def analyze(self, context):
+            self.contexts.append(context)
+            return DeepSeekNarrative(
+                summary="Advisory narrative only.", findings=["Several high findings were counted."],
+                uncertainty=["Package-level details were not supplied."],
+            )
+
+    provider = Provider()
+
+    async def tool(service, _port, _name, _arguments):
+        if service == "k8s-mcp":
+            return {
+                "provenance": "kubernetes_api", "target": target,
+                "images": [{"container": "server", "digest": digest}], "items": [pod_item],
+            }
+        return {
+            "provenance": "local_report", "image_digest": digest,
+            "source_report_sha256": "b" * 64,
+            "vulnerabilities_by_severity": {"HIGH": 3},
+        }
+
+    workflow = IncidentWorkflow(
+        repository=None,
+        llm_settings=LLMSettings(mode="deepseek", allow_synthetic_incidents=True, api_key="hidden-test-key"),
+        llm_provider=provider,
+    )
+    workflow._tool = tool
+    event = {"provenance": "synthetic_replay", "rule": "private-event-marker", "output": "raw-detail-marker"}
+    evidence = {"version_id": "evidence-v1", "manifest": {"target": target, "items": [pod_item]}}
+
+    report = await workflow.investigate(event, evidence)
+
+    assert report["analysis_source"] == "deepseek"
+    assert report["analysis_model"] == "deepseek-flash"
+    assert report["ai_summary"] == "Advisory narrative only."
+    assert report["severity"] == "high"
+    assert report["recommended_action"] == "isolate_pod"
+    assert len(provider.contexts) == 1
+    context_dump = provider.contexts[0].model_dump_json()
+    assert "private-event-marker" not in context_dump
+    assert "raw-detail-marker" not in context_dump
+    assert target["uid"] not in context_dump
+    assert "evidence-v1" not in context_dump
+    assert "hidden-test-key" not in context_dump
+
+
+@pytest.mark.asyncio
+async def test_deepseek_provider_error_falls_back_without_leaking_error_details():
+    from qshield.llm import LLMSettings
+    from qshield.runtime import IncidentWorkflow
+
+    target = {
+        "cluster": "local", "namespace": "boutique", "name": "payment-0",
+        "uid": "4b4063d7-83b9-4cf7-bb92-7dce02ae96fb", "resource_version": "12",
+    }
+    digest = "sha256:" + "a" * 64
+    pod_item = {"name": "pod", "source": "kubernetes_api", "status": "collected",
+                "size": 128, "truncated": False, "sha256": "c" * 64}
+
+    class Provider:
+        async def analyze(self, _context):
+            raise RuntimeError("response contained secret-marker and provider body")
+
+    async def tool(service, _port, _name, _arguments):
+        if service == "k8s-mcp":
+            return {
+                "provenance": "kubernetes_api", "target": target,
+                "images": [{"container": "server", "digest": digest}], "items": [pod_item],
+            }
+        return {
+            "provenance": "local_report", "image_digest": digest,
+            "source_report_sha256": "b" * 64, "vulnerabilities_by_severity": {"HIGH": 1},
+        }
+
+    workflow = IncidentWorkflow(
+        repository=None,
+        llm_settings=LLMSettings(mode="deepseek", allow_synthetic_incidents=True, api_key="configured"),
+        llm_provider=Provider(),
+    )
+    workflow._tool = tool
+
+    report = await workflow.investigate(
+        {"provenance": "synthetic_replay"},
+        {"version_id": "evidence-v1", "manifest": {"target": target, "items": [pod_item]}},
+    )
+
+    assert report["analysis_source"] == "local_fallback"
+    assert report["severity"] == "high"
+    assert report["recommended_action"] == "isolate_pod"
+    assert "secret-marker" not in str(report)
+    assert "provider body" not in str(report)
+
+
+@pytest.mark.asyncio
+async def test_deepseek_never_receives_native_falco_events():
+    from qshield.llm import LLMSettings
+    from qshield.runtime import IncidentWorkflow
+
+    target = {
+        "cluster": "local", "namespace": "boutique", "name": "payment-0",
+        "uid": "4b4063d7-83b9-4cf7-bb92-7dce02ae96fb", "resource_version": "12",
+    }
+    digest = "sha256:" + "a" * 64
+    pod_item = {"name": "pod", "source": "kubernetes_api", "status": "collected",
+                "size": 128, "truncated": False, "sha256": "c" * 64}
+
+    class Provider:
+        def __init__(self):
+            self.calls = 0
+
+        async def analyze(self, _context):
+            self.calls += 1
+            raise AssertionError("native Falco event must not be sent to DeepSeek")
+
+    provider = Provider()
+
+    async def tool(service, _port, _name, _arguments):
+        if service == "k8s-mcp":
+            return {
+                "provenance": "kubernetes_api", "target": target,
+                "images": [{"container": "server", "digest": digest}], "items": [pod_item],
+            }
+        return {
+            "provenance": "local_report", "image_digest": digest,
+            "source_report_sha256": "b" * 64, "vulnerabilities_by_severity": {"HIGH": 1},
+        }
+
+    workflow = IncidentWorkflow(
+        repository=None,
+        llm_settings=LLMSettings(mode="deepseek", allow_synthetic_incidents=True, api_key="configured"),
+        llm_provider=provider,
+    )
+    workflow._tool = tool
+    report = await workflow.investigate(
+        {"provenance": "falco", "rule": "native event"},
+        {"version_id": "evidence-v1", "manifest": {"target": target, "items": [pod_item]}},
+    )
+
+    assert report["analysis_source"] == "deterministic_local"
+    assert provider.calls == 0
+
+
+@pytest.mark.asyncio
 async def test_investigation_rejects_pod_changed_since_signed_evidence_snapshot():
     from qshield.runtime import IncidentWorkflow
 

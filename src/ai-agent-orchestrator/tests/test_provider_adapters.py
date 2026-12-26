@@ -19,6 +19,128 @@ def test_github_preview_is_mock_only():
         github_server.preview_remediation_pr(incident, mode="remote")
 
 
+def test_github_ci_lookup_is_read_only_fixed_repo_and_full_sha(monkeypatch):
+    commit = "a" * 40
+    body = json.dumps({
+        "total_count": 2,
+        "workflow_runs": [
+            {
+                "head_sha": commit,
+                "status": "completed",
+                "conclusion": "success",
+                "id": 41007,
+                "run_number": 41,
+                "name": "QuantumShield CI",
+                "event": "push",
+                "updated_at": "2026-12-25T10:00:00Z",
+                "html_url": f"https://github.com/Tuananh165-art/QuantumShield/actions/runs/41007",
+            },
+            {
+                "head_sha": "b" * 40,
+                "status": "completed",
+                "conclusion": "failure",
+                "id": 42007,
+                "run_number": 42,
+                "name": "Other commit must be ignored",
+                "event": "push",
+                "updated_at": "2026-12-25T10:00:00Z",
+                "html_url": "https://github.com/Tuananh165-art/QuantumShield/actions/runs/42007",
+            },
+        ],
+    }).encode()
+    seen = {}
+
+    class Response:
+        status_code = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def iter_bytes(self):
+            yield body
+
+    class Client:
+        def __init__(self, **kwargs):
+            seen["client"] = kwargs
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def stream(self, method, url, **kwargs):
+            seen["request"] = (method, url, kwargs)
+            return Response()
+
+    monkeypatch.setattr(github_server.httpx2, "Client", Client)
+    result = github_server.read_commit_ci_runs(commit)
+
+    assert seen["request"][0] == "GET"
+    assert seen["request"][1] == "https://api.github.com/repos/Tuananh165-art/QuantumShield/actions/runs"
+    assert seen["request"][2]["params"] == {"head_sha": commit, "per_page": 100}
+    assert result["repository"] == "Tuananh165-art/QuantumShield"
+    assert result["commit_sha"] == commit
+    assert result["total_count"] == 1
+    assert result["runs"][0]["run_id"] == 41007
+    assert result["runs"][0]["url"].endswith("/actions/runs/41007")
+    assert "Other commit" not in json.dumps(result)
+
+
+def test_github_ci_lookup_rejects_bad_sha_and_foreign_run_url(monkeypatch):
+    def forbidden_client(**_kwargs):
+        raise AssertionError("invalid commit SHA must be rejected before network access")
+
+    monkeypatch.setattr(github_server.httpx2, "Client", forbidden_client)
+    with pytest.raises(ValueError, match="full 40-character"):
+        github_server.read_commit_ci_runs("a" * 39)
+
+    run_number = 7
+    body = json.dumps({"total_count": 1, "workflow_runs": [{
+        "head_sha": "a" * 40,
+        "status": "completed",
+        "conclusion": "success",
+        "id": 7,
+        "run_number": run_number,
+        "name": "CI",
+        "event": "push",
+        "updated_at": "2026-12-25T10:00:00Z",
+        "html_url": "https://attacker.example/Tuananh165-art/QuantumShield/actions/runs/7",
+    }]}).encode()
+
+    class Response:
+        status_code = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def iter_bytes(self):
+            yield body
+
+    class Client:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def stream(self, *_args, **_kwargs):
+            return Response()
+
+    monkeypatch.setattr(github_server.httpx2, "Client", Client)
+    with pytest.raises(ValueError, match="unauthorized URL"):
+        github_server.read_commit_ci_runs("a" * 40)
+
+
 def test_supplied_trivy_report_exact_digest_only(monkeypatch):
     digest = "sha256:" + "a" * 64
     report = {"ArtifactType": "container_image", "Metadata": {"RepoDigests": [f"registry/app@{digest}"]},
@@ -203,7 +325,7 @@ def test_mcp_v2_streamable_http_role_discovery_and_call():
         "k8s": [k8s_server.inspect_pod, k8s_server.verify_isolation_target],
         "forensics": [forensics_server.capture_and_sign_pod_forensics,
                       forensics_server.verify_forensic_evidence],
-        "github": [github_server.preview_remediation_pr],
+        "github": [github_server.preview_remediation_pr, github_server.read_commit_ci_runs],
         "containment": [containment_server.isolate_pod_network, containment_server.release_pod_isolation],
         "trivy": [trivy_server.read_image_scan],
     }

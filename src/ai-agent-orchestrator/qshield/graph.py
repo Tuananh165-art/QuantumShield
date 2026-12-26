@@ -28,7 +28,7 @@ class AgentState(TypedDict, total=False):
     errors: list[str]
 
 
-_EVENT_FIELDS = {"source", "priority", "output_sha256"}
+_EVENT_FIELDS = {"source", "provenance", "priority", "output_sha256"}
 _TRANSPORT_MODULES = {"httpx", "httpx2", "httpcore", "httpcore2"}
 _TRANSPORT_ERRORS = {
     "ConnectError", "ConnectTimeout", "ReadTimeout", "WriteTimeout", "PoolTimeout", "RemoteProtocolError",

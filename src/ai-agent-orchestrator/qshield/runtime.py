@@ -14,6 +14,13 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from .contracts import ApprovalDecision, IsolationProbeReport, PodTarget
+from .llm import (
+    DEEPSEEK_MODEL,
+    DeepSeekRCAProvider,
+    LLMSettings,
+    SafeIncidentContext,
+    record_analysis_source,
+)
 from .mcp.approval import ReleaseDecision, load_approval_key, sign_approval
 from .mcp.transport import require_credential_distinct_from_key
 from .repository import IncidentRepository, secure_sqlite_file_permissions
@@ -48,12 +55,23 @@ def load_mcp_tokens(*, approval_key: bytes | None = None) -> dict[str, str]:
 class IncidentWorkflow:
     """Local LangGraph runtime; every external capability is reached through its scoped MCP server."""
 
-    def __init__(self, repository: IncidentRepository):
+    def __init__(
+        self,
+        repository: IncidentRepository,
+        *,
+        llm_settings: LLMSettings | None = None,
+        llm_provider: DeepSeekRCAProvider | None = None,
+    ):
         self.repository = repository
         self._decision_lock = asyncio.Lock()
         self._stack = AsyncExitStack()
         self.graph = None
         self._mcp_tokens = None
+        self._llm_settings = llm_settings or LLMSettings.from_env()
+        self._llm_provider = llm_provider or DeepSeekRCAProvider(
+            self._llm_settings.api_key,
+            self._llm_settings.model,
+        )
 
     async def __aenter__(self):
         approval_key = load_approval_key(Path(os.getenv("QS_APPROVAL_HMAC_FILE", "/var/run/qshield/approval-hmac")))
@@ -290,9 +308,11 @@ class IncidentWorkflow:
         images = inspected.get("images")
         if not isinstance(images, list) or not 1 <= len(images) <= 8:
             raise ValueError("k8s MCP returned no bounded container image digests")
-        findings = [f"Evidence contains {len(manifest.get('items', []))} bounded collection item(s)."]
+        manifest_items = manifest.get("items", [])
+        findings = [f"Evidence contains {len(manifest_items)} bounded collection item(s)."]
         scan_refs = []
         scanned = set()
+        aggregated_counts = {"UNKNOWN": 0, "LOW": 0, "MEDIUM": 0, "HIGH": 0, "CRITICAL": 0}
         severity = "medium"
         for image in images:
             digest = image.get("digest") if isinstance(image, dict) else None
@@ -315,6 +335,8 @@ class IncidentWorkflow:
                            for key, value in counts.items())):
                 raise ValueError("Trivy report did not match the exact image digest")
             scan_refs.extend((digest, report_hash))
+            for level, count in counts.items():
+                aggregated_counts[level] += count
             if scan_image_digest != digest:
                 scan_refs.append(scan_image_digest)
             if counts.get("CRITICAL", 0):
@@ -324,7 +346,7 @@ class IncidentWorkflow:
             findings.append(f"Trivy scanned {scan_image_digest} (runtime image ID {digest}): " + ", ".join(
                 f"{level}={counts[level]}" for level in sorted(counts)
             ))
-        return {
+        report: dict[str, Any] = {
             "summary": "Local review of the validated event against signed Pod evidence and exact image scans.",
             "severity": severity,
             "confidence": 0.5,
@@ -332,7 +354,45 @@ class IncidentWorkflow:
             "evidence_refs": [evidence["version_id"], *scan_refs],
             "uncertainty": ["Local mock investigator; no external LLM or live threat intelligence was used."],
             "recommended_action": "isolate_pod",
+            "analysis_source": "deterministic_local",
+            "analysis_model": None,
+            "ai_summary": None,
+            "ai_findings": [],
+            "ai_uncertainty": [],
         }
+        if self._llm_settings.mode == "deepseek" and event.get("provenance") == "synthetic_replay":
+            if not self._llm_settings.allow_synthetic_incidents:
+                report["uncertainty"] = ["DeepSeek is gated off; deterministic local assessment was retained."]
+            elif not self._llm_settings.api_key:
+                report["analysis_source"] = "local_fallback"
+                report["uncertainty"] = ["DeepSeek was not configured; deterministic local assessment was retained."]
+            else:
+                context = SafeIncidentContext(
+                    captured_item_count=min(max(len(manifest_items), 1), 20),
+                    image_scan_count=min(len(scanned), 8),
+                    deterministic_severity=severity,
+                    vulnerability_counts={level: min(count, 1_000_000) for level, count in aggregated_counts.items()},
+                )
+                try:
+                    narrative = await self._llm_provider.analyze(context)
+                    report.update({
+                        "analysis_source": "deepseek",
+                        "analysis_model": DEEPSEEK_MODEL,
+                        "ai_summary": narrative.summary,
+                        "ai_findings": narrative.findings,
+                        "ai_uncertainty": narrative.uncertainty,
+                        "uncertainty": [
+                            "AI narrative is advisory; severity and recommended action remain locally computed.",
+                        ],
+                    })
+                except Exception:
+                    report["analysis_source"] = "local_fallback"
+                    report["uncertainty"] = ["DeepSeek was unavailable or returned invalid data; deterministic local assessment was retained."]
+        elif self._llm_settings.mode == "deepseek":
+            report["uncertainty"] = ["DeepSeek analysis is restricted to explicitly enabled synthetic replay incidents."]
+
+        record_analysis_source(report["analysis_source"])
+        return report
 
     async def contain(self, target: dict[str, Any], decision: dict[str, Any], evidence: dict[str, Any]) -> str:
         pod_target = PodTarget.model_validate(target)
@@ -377,6 +437,9 @@ class IncidentWorkflow:
 
     async def preview_remediation(self, incident_id: str) -> dict[str, Any]:
         return await self._tool("github-mcp", 8002, "preview_remediation_pr", {"incident_id": incident_id})
+
+    async def read_commit_ci(self, commit_sha: str) -> dict[str, Any]:
+        return await self._tool("github-mcp", 8002, "read_commit_ci_runs", {"commit_sha": commit_sha})
 
     async def _tool(self, service: str, port: int, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         with tool_tracer().start_as_current_span(

@@ -188,6 +188,149 @@ async def test_graph_interrupts_before_containment_and_requires_bound_approval()
 
 
 @pytest.mark.asyncio
+async def test_langgraph_deepseek_mcp_flow_pauses_for_operator_before_containment(monkeypatch):
+    import hashlib
+    from datetime import datetime, timedelta, timezone
+    from uuid import uuid4
+
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.types import Command
+
+    from qshield import runtime
+    from qshield.evidence import canonical_json
+    from qshield.graph import build_incident_graph
+    from qshield.llm import DeepSeekNarrative, LLMSettings
+    from qshield.mcp.approval import sign_approval
+
+    target, evidence = _graph_fixture()
+    pod_item = {
+        "name": "pod", "source": "kubernetes_api", "status": "collected",
+        "size": 128, "truncated": False, "sha256": "c" * 64,
+    }
+    evidence["manifest"]["items"] = [pod_item]
+    evidence["signature"]["manifest_sha256"] = hashlib.sha256(
+        canonical_json(evidence["manifest"])
+    ).hexdigest()
+    image_digest = "sha256:" + "b" * 64
+    approval_key = b"local-e2e-approval-key-material-32-bytes!"
+    monkeypatch.setattr(runtime, "load_approval_key", lambda _path: approval_key)
+
+    class Provider:
+        def __init__(self):
+            self.contexts = []
+
+        async def analyze(self, context):
+            self.contexts.append(context)
+            return DeepSeekNarrative(
+                summary="Synthetic scan has elevated findings.",
+                findings=["One critical and two high findings were counted."],
+                uncertainty=["Package-level impact is not included in the aggregate."],
+            )
+
+    provider = Provider()
+    mcp_calls = []
+
+    async def fake_mcp(service, _port, name, arguments):
+        mcp_calls.append((service, name))
+        if service == "forensics-mcp" and name == "capture_and_sign_pod_forensics":
+            return evidence
+        if service == "forensics-mcp" and name == "verify_forensic_evidence":
+            receipt = arguments["receipt"]
+            return {
+                "status": "EVIDENCE_VERIFIED",
+                "target": receipt["manifest"]["target"],
+                "archive_sha256": receipt["archive_sha256"],
+                "version_id": receipt["version_id"],
+                "provenance": receipt["provenance"],
+            }
+        if service == "k8s-mcp" and name == "inspect_pod":
+            return {
+                "provenance": "kubernetes_api", "target": target,
+                "images": [{"container": "server", "digest": image_digest}],
+                "items": [pod_item],
+            }
+        if service == "trivy-mcp" and name == "read_image_scan":
+            assert arguments["image_digest"] == image_digest
+            return {
+                "provenance": "local_report", "image_digest": image_digest,
+                "source_report_sha256": "d" * 64,
+                "vulnerabilities_by_severity": {"HIGH": 2, "CRITICAL": 1},
+            }
+        if service == "containment-mcp" and name == "isolate_pod_network":
+            expected_hmac = sign_approval(
+                approval_key, arguments["target"], arguments["approval"], arguments["evidence_sha256"],
+            )
+            assert arguments["approval_hmac"] == expected_hmac
+            return {
+                "status": "APPLIED_UNVERIFIED", "network_state": "quarantined",
+                "target": arguments["target"],
+            }
+        raise AssertionError(f"unexpected MCP call: {service}/{name}")
+
+    workflow = runtime.IncidentWorkflow(
+        repository=None,
+        llm_settings=LLMSettings(
+            mode="deepseek", allow_synthetic_incidents=True, api_key="fixture-only-key",
+        ),
+        llm_provider=provider,
+    )
+    workflow._tool = fake_mcp
+    incident_id = str(uuid4())
+    config = {"configurable": {"thread_id": incident_id}}
+    graph = build_incident_graph(
+        checkpointer=InMemorySaver(),
+        collect_evidence=workflow.collect_evidence,
+        investigate=workflow.investigate,
+        contain=workflow.contain,
+        verify_containment=workflow.verify_containment,
+        preview_remediation=lambda requested_id: {
+            "status": "PREVIEW", "provenance": "local_mock",
+            "branch": f"remediation/{requested_id}", "title": "Review synthetic incident remediation",
+        },
+    )
+
+    paused = await graph.ainvoke({
+        "incident_id": incident_id,
+        "event": {
+            "provenance": "synthetic_replay", "source": "test_fixture",
+            "rule": "private-event-marker", "output": "raw-detail-marker",
+        },
+        "target": target,
+    }, config)
+
+    assert paused["evidence_status"] == "EVIDENCE_VERIFIED"
+    assert paused["approval_status"] == "PENDING"
+    assert paused["rca"]["analysis_source"] == "deepseek"
+    assert paused["rca"]["severity"] == "critical"
+    assert paused["rca"]["recommended_action"] == "isolate_pod"
+    assert paused["rca"]["ai_summary"] == "Synthetic scan has elevated findings."
+    assert [name for _service, name in mcp_calls] == [
+        "capture_and_sign_pod_forensics", "verify_forensic_evidence", "inspect_pod", "read_image_scan",
+    ]
+    assert len(provider.contexts) == 1
+    provider_context = provider.contexts[0].model_dump_json()
+    assert incident_id not in provider_context
+    assert target["uid"] not in provider_context
+    assert "private-event-marker" not in provider_context
+    assert "raw-detail-marker" not in provider_context
+    assert not any(service == "containment-mcp" for service, _name in mcp_calls)
+
+    decision = {
+        "decision": "approve", "actor": "operator-test", "incident_id": incident_id,
+        "pod_uid": target["uid"], "resource_version": target["resource_version"],
+        "evidence_sha256": evidence["archive_sha256"], "action": "isolate_pod_network",
+        "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=4)).isoformat(),
+    }
+    completed = await graph.ainvoke(Command(resume=decision), config)
+
+    assert mcp_calls[-1] == ("containment-mcp", "isolate_pod_network")
+    assert completed["approval_status"] == "APPROVED"
+    assert completed["containment_status"] == "APPLIED_UNVERIFIED"
+    assert completed["remediation_status"] == "PREVIEW"
+    assert completed["remediation"]["provenance"] == "local_mock"
+
+
+@pytest.mark.asyncio
 async def test_evidence_failure_never_requests_approval_or_containment():
     from langgraph.checkpoint.memory import InMemorySaver
     from qshield.graph import build_incident_graph

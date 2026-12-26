@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import os
+import re
 import tempfile
 import time
 from collections import deque
@@ -22,6 +23,7 @@ from pydantic import ValidationError
 from .contracts import ApprovalDecision, FalcoAlert, IsolationProbeReport
 from .devsecops_dashboard import DEVSECOPS_DASHBOARD_HTML
 from .graph import _retryable_transport_error
+from .llm import llm_analysis_metrics
 from .notifications import send_approval_notification
 from .readiness import READINESS_METRIC_SLOTS, SYSTEM_CBOM_PROFILE, readiness_snapshot
 from .repository import IncidentRepository
@@ -349,7 +351,28 @@ def create_app(
             "# HELP quantumshield_pods_isolated_total Pods with verified local isolation.\n"
             "# TYPE quantumshield_pods_isolated_total counter\n"
             f"quantumshield_pods_isolated_total {counters['isolated']}\n"
+            "# HELP quantumshield_llm_analyses_total Completed incident narratives by bounded analysis source.\n"
+            "# TYPE quantumshield_llm_analyses_total counter\n"
+            f"{llm_analysis_metrics()}"
         )
+
+    @app.get("/api/ci/{commit_sha}")
+    async def commit_ci_runs(commit_sha: str, request: Request):
+        authorize_operator(request)
+        if not re.fullmatch(r"[0-9a-fA-F]{40}", commit_sha):
+            raise HTTPException(status_code=400, detail="full 40-character commit SHA required")
+        if rate_limited("operator"):
+            raise HTTPException(status_code=429, detail="CI lookup rate limit exceeded", headers={"Retry-After": "60"})
+        worker = getattr(app.state, "workflow", None)
+        lookup = getattr(worker, "read_commit_ci", None)
+        if lookup is None:
+            raise HTTPException(status_code=503, detail="read-only GitHub CI lookup is unavailable")
+        try:
+            return await lookup(commit_sha)
+        except Exception as exc:
+            if _retryable_transport_error(exc):
+                raise HTTPException(status_code=503, detail="GitHub CI lookup is temporarily unavailable") from exc
+            raise HTTPException(status_code=502, detail="GitHub CI lookup failed validation or request") from exc
 
     @app.get("/api/incidents")
     async def incidents(request: Request, limit: int = 100):
@@ -545,15 +568,33 @@ def create_app(
 _DASHBOARD_HTML = """<!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>QuantumShield - Điều tra sự cố</title>
-<style>body{font:16px system-ui;max-width:900px;margin:2rem auto;padding:0 1rem;color:#172033}button,input{font:inherit;padding:.55rem;margin:.25rem}article{border:1px solid #bbc4d4;border-radius:8px;padding:1rem;margin:1rem 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5f8;padding:.75rem}</style></head>
+<style>body{font:16px system-ui;max-width:900px;margin:2rem auto;padding:0 1rem;color:#172033}button,input{font:inherit;padding:.55rem;margin:.25rem}article,section{border:1px solid #bbc4d4;border-radius:8px;padding:1rem;margin:1rem 0}.agent-flow{background:#f3f7fc}.analysis{background:#f7fafc;border-left:4px solid #3169a8;padding:.75rem;margin:.75rem 0}.analysis h3{margin:.1rem 0 .5rem}.analysis ul{margin:.25rem 0 .75rem}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5f8;padding:.75rem}</style></head>
 <body><nav><a href="/ui">AI Incident &amp; HITL</a> · <a href="/devsecops">DevSecOps pipeline</a></nav><h1>QuantumShield - Điều tra sự cố</h1><label>Mã xác thực operator <input id="token" type="password" autocomplete="off" aria-label="Mã xác thực operator"></label>
-<button id="load">Tải sự cố</button><p id="message" role="status"></p><main id="incidents"></main>
+<button id="load">Tải sự cố</button><p id="message" role="status"></p>
+<section class="agent-flow" aria-labelledby="agent-flow-heading"><h2 id="agent-flow-heading">QuantumShield Agent hoạt động như thế nào?</h2>
+<p><strong>Nói ngắn gọn:</strong> đây là agent tự chạy checklist khi có cảnh báo, không phải chatbot mà operator phải nhập câu hỏi để bắt đầu.</p>
+<p>Ví dụ: Falco báo một tiến trình đáng ngờ trong Pod thanh toán. QuantumShield mở incident, kiểm tra target và evidence, rồi dừng để operator xem kết quả. Agent không tự cô lập Pod.</p>
+<ol><li><strong>Sự kiện khởi động:</strong> Falco gửi cảnh báo đã xác thực. Replay tổng hợp chỉ dùng trong môi trường được bật rõ ràng.</li>
+<li><strong>LangGraph điều phối:</strong> giống runbook có trạng thái; nó lần lượt chạy triage, điều tra, lưu checkpoint và tạm dừng ở cổng duyệt.</li>
+<li><strong>MCP kết nối công cụ:</strong> giống các đầu nối có hợp đồng giới hạn. Forensics MCP lấy/xác minh evidence; Kubernetes MCP kiểm tra đúng Pod; Trivy MCP đọc scan image; containment MCP chỉ nhận lệnh sau khi được duyệt.</li>
+<li><strong>Logic local đánh giá:</strong> code của QuantumShield tính severity và hành động đề xuất từ dữ liệu đã kiểm tra.</li>
+<li><strong>DeepSeek giải thích tùy chọn:</strong> chỉ viết phần tóm tắt tham khảo từ aggregate của synthetic replay; không chọn công cụ, không thay severity và không quyết định cô lập.</li>
+<li><strong>Operator sử dụng dashboard:</strong> nhập mã operator, bấm “Tải sự cố”, xem evidence/RCA và chọn “Duyệt cô lập” hoặc “Từ chối”. Chỉ nhánh được duyệt mới gọi containment MCP; trạng thái còn cần bước xác minh.</li></ol>
+<p><strong>Ai làm gì?</strong> LangGraph điều phối quy trình; MCP gọi capability đã giới hạn; logic local giữ quyết định kỹ thuật; DeepSeek chỉ hỗ trợ diễn giải; operator duyệt hành động.</p>
+<p>Muốn xem walkthrough an toàn trước khi dùng dashboard, chạy <code>scripts/demo-qshield-agent-local.ps1 -Decision Reject</code>. Bản này dùng MCP fixture trong bộ nhớ và không gọi AWS/Kubernetes. Xem hướng dẫn đầy đủ tại <code>docs/guides/10-ai-agent-deepseek-and-github-ci.md</code>.</p></section>
+<main id="incidents"></main>
 <script>
 const token=document.querySelector('#token'), root=document.querySelector('#incidents'), message=document.querySelector('#message');
+const ciSection=document.createElement('section'),ciHeading=document.createElement('h2'),ciLabel=document.createElement('label'),ciCommit=document.createElement('input'),ciButton=document.createElement('button'),ciMessage=document.createElement('p'),ciRuns=document.createElement('ul');
+ciSection.setAttribute('aria-label','GitHub Actions read-only lookup');ciHeading.textContent='Xem CI theo commit SHA';ciLabel.textContent='Full commit SHA ';ciCommit.type='text';ciCommit.minLength=40;ciCommit.maxLength=40;ciCommit.autocomplete='off';ciLabel.append(ciCommit);ciButton.type='button';ciButton.textContent='Đọc trạng thái GitHub Actions';ciMessage.setAttribute('role','status');ciSection.append(ciHeading,ciLabel,ciButton,ciMessage,ciRuns);root.before(ciSection);
+async function readCommitCi(){ciRuns.replaceChildren();const sha=ciCommit.value.trim();if(!/^[0-9a-f]{40}$/i.test(sha)){ciMessage.textContent='Nhập full commit SHA gồm 40 ký tự hex.';return}const r=await fetch('/api/ci/'+encodeURIComponent(sha),{headers:{Authorization:'Bearer '+token.value}});if(!r.ok){ciMessage.textContent='Không đọc được CI ('+r.status+').';return}const data=await r.json();ciMessage.textContent='Repo cố định: '+data.repository+' · '+data.total_count+' workflow run(s)';for(const run of data.runs){const li=document.createElement('li');li.textContent=run.name+' #'+run.run_number+' · '+run.status+' · '+(run.conclusion||'chưa có kết luận')+' · '+run.event;ciRuns.append(li)}}
 async function decide(x,decision){const retry=x.status==='WORKFLOW_FAILED'&&x.approval;const payload=retry?x.approval:{decision,incident_id:x.id,pod_uid:x.target.uid,resource_version:x.target.resource_version,evidence_sha256:x.evidence.archive_sha256,action:'isolate_pod_network'};const r=await fetch('/api/incidents/'+encodeURIComponent(x.id)+'/decision',{method:'POST',headers:{Authorization:'Bearer '+token.value,'Content-Type':'application/json'},body:JSON.stringify(payload)});if(!r.ok){message.textContent='Workflow lỗi; quyết định vẫn được lưu ('+r.status+').';await load(false);return}message.textContent='Đã ghi nhận quyết định: '+(await r.json()).status;await load(false)}
 async function release(x){if(!window.confirm('Gỡ cách ly Pod này? Trạng thái chỉ được ghi RELEASED_UNVERIFIED sau khi Kubernetes API phản hồi.'))return;const r=await fetch('/api/incidents/'+encodeURIComponent(x.id)+'/release',{method:'POST',headers:{Authorization:'Bearer '+token.value}});if(!r.ok){message.textContent='Không thể gỡ cách ly ('+r.status+').';await load(false);return}message.textContent='Đã gửi yêu cầu gỡ cách ly: RELEASED_UNVERIFIED.';await load(false)}
-async function load(clear=true){root.replaceChildren();if(clear)message.textContent='';const r=await fetch('/api/incidents',{headers:{Authorization:'Bearer '+token.value}});if(!r.ok){message.textContent='Không tải được sự cố ('+r.status+').';return}for(const x of await r.json()){const a=document.createElement('article'),h=document.createElement('h2'),p=document.createElement('p'),pre=document.createElement('pre');h.textContent=x.event.rule+' - '+x.status;p.textContent=x.source+' | '+x.target.namespace+'/'+x.target.name+' | UID '+x.target.uid+' | số lần '+x.occurrence_count;pre.textContent=JSON.stringify({event:x.event,evidence:x.evidence,rca:x.rca,approval:x.approval,containment:x.containment_status,verification:x.verification,release_approval:x.release_approval,release_status:x.release_status,remediation:x.remediation},null,2);a.append(h,p,pre);if(x.status==='NEEDS_APPROVAL'&&x.evidence){for(const [label,decision] of [['Duyệt cô lập','approve'],['Từ chối','reject']]){const b=document.createElement('button');b.textContent=label;b.addEventListener('click',()=>decide(x,decision));a.append(b)}}else if(x.status==='WORKFLOW_FAILED'&&x.approval){const b=document.createElement('button');b.textContent='Thử lại đúng quyết định đã lưu';b.addEventListener('click',()=>decide(x,x.approval.decision));a.append(b)}else if(x.status==='ISOLATED_VERIFIED'){const b=document.createElement('button');b.textContent='Gỡ cách ly';b.addEventListener('click',()=>release(x));a.append(b)}root.append(a)}}
+async function load(clear=true){root.replaceChildren();if(clear)message.textContent='';const r=await fetch('/api/incidents',{headers:{Authorization:'Bearer '+token.value}});if(!r.ok){message.textContent='Không tải được sự cố ('+r.status+').';return}for(const x of await r.json()){const a=document.createElement('article'),h=document.createElement('h2'),p=document.createElement('p'),pre=document.createElement('pre');h.textContent=x.event.rule+' - '+x.status;p.textContent=x.source+' | '+x.target.namespace+'/'+x.target.name+' | UID '+x.target.uid+' | số lần '+x.occurrence_count;pre.textContent=JSON.stringify({event:x.event,evidence:x.evidence,rca:x.rca,approval:x.approval,containment:x.containment_status,verification:x.verification,release_approval:x.release_approval,release_status:x.release_status,remediation:x.remediation},null,2);a.append(h,p);if(x.rca&&typeof x.rca==='object')a.append(renderAnalysis(x.rca));a.append(pre);if(x.status==='NEEDS_APPROVAL'&&x.evidence){for(const [label,decision] of [['Duyệt cô lập','approve'],['Từ chối','reject']]){const b=document.createElement('button');b.textContent=label;b.addEventListener('click',()=>decide(x,decision));a.append(b)}}else if(x.status==='WORKFLOW_FAILED'&&x.approval){const b=document.createElement('button');b.textContent='Thử lại đúng quyết định đã lưu';b.addEventListener('click',()=>decide(x,x.approval.decision));a.append(b)}else if(x.status==='ISOLATED_VERIFIED'){const b=document.createElement('button');b.textContent='Gỡ cách ly';b.addEventListener('click',()=>release(x));a.append(b)}root.append(a)}}
+function textList(title,values){if(!Array.isArray(values)||values.length===0)return null;const group=document.createElement('div'),heading=document.createElement('strong'),list=document.createElement('ul');heading.textContent=title;for(const value of values){if(typeof value!=='string')continue;const item=document.createElement('li');item.textContent=value;list.append(item)}if(!list.childElementCount)return null;group.append(heading,list);return group}
+function renderAnalysis(rca){const panel=document.createElement('section');panel.className='analysis';panel.setAttribute('aria-label','Kết quả phân tích sự cố');const heading=document.createElement('h3'),source=document.createElement('p'),local=document.createElement('p');heading.textContent='Kết quả điều tra: AI hỗ trợ, con người quyết định';const labels={deterministic_local:'Phân tích local; không gọi LLM',deepseek:'DeepSeek đã tạo lời giải thích advisory',local_fallback:'DeepSeek không khả dụng; giữ kết quả local'};source.textContent='Nguồn: '+(labels[rca.analysis_source]||'không xác định')+(rca.analysis_model?' · model '+rca.analysis_model:'');local.textContent='Đánh giá do logic local quyết định: mức độ '+(rca.severity||'chưa rõ')+'; hành động đề xuất '+(rca.recommended_action||'chưa rõ')+'; độ tin cậy '+(typeof rca.confidence==='number'?Math.round(rca.confidence*100)+'%':'chưa rõ')+'.';panel.append(heading,source,local);if(rca.summary){const summary=document.createElement('p');summary.textContent='Nhận định local: '+rca.summary;panel.append(summary)}if(rca.ai_summary){const ai=document.createElement('p');ai.textContent='Lời giải thích từ DeepSeek (chỉ tham khảo): '+rca.ai_summary;panel.append(ai)}else{const ai=document.createElement('p');ai.textContent='Incident này không có lời giải thích từ LLM.';panel.append(ai)}for(const group of [textList('Phát hiện local',rca.findings),textList('Phát hiện AI advisory',rca.ai_findings),textList('Điểm chưa chắc chắn',rca.ai_uncertainty&&rca.ai_uncertainty.length?rca.ai_uncertainty:rca.uncertainty)])if(group)panel.append(group);return panel}
 document.querySelector('#load').addEventListener('click',()=>load());
+ciButton.addEventListener('click',()=>readCommitCi());
 </script></body></html>"""
 
 app = create_app(workflow=True)

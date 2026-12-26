@@ -40,3 +40,14 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["qshield"]
+
+[tool.hatch.build.targets.sdist]
+only-include = [
+  "qshield",
+  "demo",
+  "tests",
+  "pyproject.toml",
+  "requirements.lock",
+  "Dockerfile",
+  ".dockerignore",
+]

@@ -1236,6 +1236,91 @@ def test_dashboard_uses_text_nodes_and_explicit_human_decision_buttons():
     assert "localStorage" not in response.text
 
 
+def test_dashboard_explains_event_agent_and_separates_llm_from_mcp_authority():
+    client = TestClient(create_app(repository=IncidentRepository(":memory:"), workflow=False))
+    response = client.get("/ui")
+
+    assert response.status_code == 200
+    assert "agent tự chạy checklist khi có cảnh báo, không phải chatbot" in response.text
+    assert "giống runbook có trạng thái" in response.text
+    assert "giống các đầu nối có hợp đồng giới hạn" in response.text
+    assert "bấm “Tải sự cố”" in response.text
+    assert "demo-qshield-agent-local.ps1 -Decision Reject" in response.text
+    assert "LangGraph" in response.text
+    assert "MCP" in response.text
+    assert "không chọn công cụ, không thay severity và không quyết định cô lập" in response.text
+    assert "operator duyệt hành động" in response.text
+    assert "renderAnalysis" in response.text
+    assert "rca.ai_summary" in response.text
+    assert "rca.ai_findings" in response.text
+    assert "rca.ai_uncertainty" in response.text
+    assert "textContent='Lời giải thích từ DeepSeek (chỉ tham khảo): '+rca.ai_summary" in response.text
+    assert "innerHTML" not in response.text
+
+
+def test_dashboard_exposes_safe_read_only_github_ci_lookup():
+    client = TestClient(create_app(repository=IncidentRepository(":memory:"), workflow=False))
+    response = client.get("/ui")
+
+    assert response.status_code == 200
+    assert "Xem CI theo commit SHA" in response.text
+    assert "/api/ci/" in response.text
+    assert "textContent" in response.text
+    assert "innerHTML" not in response.text
+
+
+def test_github_ci_route_requires_operator_auth_and_full_sha_and_is_read_only():
+    class Workflow:
+        def __init__(self):
+            self.calls = []
+
+        async def read_commit_ci(self, commit_sha):
+            self.calls.append(commit_sha)
+            return {
+                "status": "ok", "provenance": "github_actions_api",
+                "repository": "Tuananh165-art/QuantumShield", "commit_sha": commit_sha,
+                "total_count": 1,
+                "runs": [{
+                    "name": "QuantumShield CI", "run_id": 7, "run_number": 7, "event": "push",
+                    "status": "completed", "conclusion": "success",
+                    "updated_at": "2026-12-25T10:00:00Z",
+                    "url": "https://github.com/Tuananh165-art/QuantumShield/actions/runs/7",
+                }],
+            }
+
+    worker = Workflow()
+    repository = IncidentRepository(":memory:")
+    client = TestClient(create_app(
+        repository=repository, operator_token=OPERATOR_TOKEN, workflow=worker,
+    ))
+    commit = "a" * 40
+
+    denied = client.get(f"/api/ci/{commit}")
+    bad_sha = client.get(
+        f"/api/ci/{'a' * 39}", headers={"Authorization": f"Bearer {OPERATOR_TOKEN}"},
+    )
+    result = client.get(
+        f"/api/ci/{commit}", headers={"Authorization": f"Bearer {OPERATOR_TOKEN}"},
+    )
+
+    assert denied.status_code == 401
+    assert bad_sha.status_code == 400
+    assert result.status_code == 200
+    assert result.json()["runs"][0]["conclusion"] == "success"
+    assert worker.calls == [commit]
+    assert repository.list() == []
+
+
+def test_metrics_include_only_bounded_llm_source_labels():
+    client = TestClient(create_app(repository=IncidentRepository(":memory:"), workflow=False))
+
+    response = client.get("/metrics")
+
+    assert response.status_code == 200
+    for source in ("deterministic_local", "deepseek", "local_fallback"):
+        assert f'quantumshield_llm_analyses_total{{source="{source}"}}' in response.text
+
+
 def test_release_requires_operator_authentication_and_records_unverified_status():
     class Workflow:
         calls = []
