@@ -176,8 +176,9 @@ if ($publisherSource.Contains('$grafanaSourceImage = $monitoringSourceImages.gra
 }
 $cartserviceDockerfile = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\src\cartservice\src\Dockerfile') -Raw
 if (!$cartserviceDockerfile.Contains('sdk:10.0.405-noble@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e') -or
-    !$cartserviceDockerfile.Contains('runtime-deps:10.0.16-noble-chiseled@sha256:60f122b04983d628ade272415da828786a987d929162c9e73c7e7baf6a8c2871')) {
-    throw 'Cartservice must use the pinned, current .NET SDK and chiseled runtime base images.'
+    !$cartserviceDockerfile.Contains('runtime-deps:10.0.16-noble@sha256:14ef568e29509363c849d0817d7cce71220d0c8b14d30911546320c956c09329') -or
+    !$cartserviceDockerfile.Contains('USER 1000')) {
+    throw 'Cartservice must use the pinned .NET runtime base with the Ubuntu CVE fix and run as a non-root user.'
 }
 $orchestratorDockerfile = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\src\ai-agent-orchestrator\Dockerfile') -Raw
 if (!$orchestratorDockerfile.Contains('python:3.14.11-slim-trixie@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76')) {

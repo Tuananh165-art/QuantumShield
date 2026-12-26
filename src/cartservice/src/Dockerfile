@@ -33,7 +33,8 @@ RUN dotnet publish cartservice.csproj \
     -o /cartservice
 
 # https://mcr.microsoft.com/product/dotnet/runtime-deps
-FROM mcr.microsoft.com/dotnet/runtime-deps:10.0.16-noble-chiseled@sha256:60f122b04983d628ade272415da828786a987d929162c9e73c7e7baf6a8c2871
+# Use the pinned Noble runtime image containing the Ubuntu fix for CVE-2026-146838.
+FROM mcr.microsoft.com/dotnet/runtime-deps:10.0.16-noble@sha256:14ef568e29509363c849d0817d7cce71220d0c8b14d30911546320c956c09329
 
 WORKDIR /app
 COPY --from=builder /cartservice .
