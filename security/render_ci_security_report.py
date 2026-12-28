@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import csv
+import argparse
 import html
 import json
 import os
@@ -15,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 
-FIELDS = ("tool", "rule_id", "severity", "title", "file", "line", "message")
+FIELDS = ("scope", "tool", "rule_id", "severity", "title", "file", "line", "message")
 SEVERITIES = {"critical", "high", "medium", "low", "warning", "note", "error"}
 
 
@@ -128,7 +129,35 @@ def gitleaks_findings(path: Path) -> list[dict[str, str]]:
     return findings
 
 
-def render_html(findings: list[dict[str, str]], reports: list[str], commit: str, run_id: str) -> str:
+def sanitize_gitleaks_report(path: Path, destination: Path) -> None:
+    """Replace scanner output with an allowlisted, value-free JSON shape."""
+    document = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(document, dict):
+        document = document.get("findings", [])
+    if not isinstance(document, list):
+        raise ValueError("Gitleaks JSON report is not a list")
+    sanitized = []
+    for item in document:
+        if not isinstance(item, dict):
+            continue
+        sanitized.append({
+            "RuleID": clean(item.get("RuleID") or item.get("ruleID")),
+            "Description": clean(item.get("Description") or item.get("RuleID") or "Potential secret"),
+            "File": clean(item.get("File") or item.get("file")),
+            "StartLine": clean(item.get("StartLine") or item.get("startLine")),
+            "EndLine": clean(item.get("EndLine") or item.get("endLine")),
+        })
+    destination.write_text(json.dumps(sanitized, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def render_html(
+    findings: list[dict[str, str]],
+    reports: list[str],
+    commit: str,
+    run_id: str,
+    classification: str,
+    controls: list[dict[str, str]],
+) -> str:
     counts = Counter(item["severity"] for item in findings)
     cards = "".join(
         f'<li><strong>{html.escape(severity)}</strong>: {count}</li>'
@@ -137,24 +166,54 @@ def render_html(findings: list[dict[str, str]], reports: list[str], commit: str,
     rows = "".join(
         "<tr>" + "".join(f"<td>{html.escape(item[field])}</td>" for field in FIELDS) + "</tr>"
         for item in findings
-    ) or '<tr><td colspan="7">No findings were present in machine-readable reports.</td></tr>'
+    ) or f'<tr><td colspan="{len(FIELDS)}">No findings were present in machine-readable reports.</td></tr>'
     report_list = "".join(f"<li>{html.escape(name)}</li>" for name in reports) or "<li>No scanner report file was produced.</li>"
+    control_rows = "".join(
+        "<tr>" + "".join(f"<td>{html.escape(item.get(field, ''))}</td>" for field in ("id", "status", "expected", "finding_count")) + "</tr>"
+        for item in controls
+    )
+    control_section = (
+        "<h2>Kiểm tra positive-control tổng hợp</h2><table><thead><tr>"
+        "<th>Kiểm tra</th><th>Kết quả</th><th>Kỳ vọng</th><th>Số phát hiện</th>"
+        f"</tr></thead><tbody>{control_rows}</tbody></table>"
+        if controls
+        else ""
+    )
     return f"""<!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>QuantumShield CI security report</title>
 <style>body{{font:15px system-ui,sans-serif;margin:2rem;color:#172033}}h1{{margin-bottom:.25rem}}.meta{{color:#526078}}table{{border-collapse:collapse;width:100%;margin-top:1rem}}th,td{{border:1px solid #ccd5e1;padding:.55rem;text-align:left;vertical-align:top;overflow-wrap:anywhere}}th{{background:#eef3f9}}code{{font-family:ui-monospace,monospace}}.notice{{background:#fff5d8;border:1px solid #e6c766;padding:.8rem}}</style></head>
 <body><h1>QuantumShield — Báo cáo bảo mật CI</h1>
 <p class="meta">Commit <code>{html.escape(commit)}</code> · GitHub Actions run <code>{html.escape(run_id)}</code> · Tạo lúc {html.escape(datetime.now(timezone.utc).isoformat())}</p>
-<div class="notice">Báo cáo chỉ chứa metadata phát hiện và đường dẫn/dòng mã. Nội dung secret không được đưa vào báo cáo. Kết quả chỉ bao gồm scanner đã tạo report.</div>
+<div class="notice"><strong>Phạm vi: {html.escape(classification)}</strong><br>Báo cáo chỉ chứa metadata phát hiện và đường dẫn/dòng mã. Nội dung secret không được đưa vào báo cáo. Kết quả chỉ bao gồm scanner đã tạo report.</div>
 <h2>Tổng quan</h2><p>Tổng phát hiện: <strong>{len(findings)}</strong></p><ul>{cards}</ul>
 <h2>Report đầu vào</h2><ul>{report_list}</ul>
+{control_section}
 <h2>Chi tiết phát hiện</h2><table><thead><tr>{''.join(f'<th>{html.escape(field)}</th>' for field in FIELDS)}</tr></thead><tbody>{rows}</tbody></table>
 </body></html>
 """
 
 
 def main() -> int:
-    output_dir = Path(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("REPORT_DIR", "security-reports"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "output_dir",
+        nargs="?",
+        default=os.environ.get("REPORT_DIR", "security-reports"),
+    )
+    parser.add_argument(
+        "--classification",
+        default="ACTUAL CI SCAN — repository, dependencies, IaC and built images",
+        help="scope label shown in JSON, CSV and HTML reports",
+    )
+    parser.add_argument(
+        "--gitleaks-input",
+        type=Path,
+        help="raw Gitleaks JSON location, kept outside the upload directory until sanitized",
+    )
+    args = parser.parse_args()
+    output_dir = Path(args.output_dir)
+    classification = clean(args.classification)
     output_dir.mkdir(parents=True, exist_ok=True)
     findings: list[dict[str, str]] = []
     reports: list[str] = []
@@ -167,25 +226,52 @@ def main() -> int:
             reports.append(path.name)
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             errors.append(f"{path.name}: {type(exc).__name__}")
-    gitleaks_path = output_dir / "gitleaks.json"
-    if gitleaks_path.exists():
+    gitleaks_input = args.gitleaks_input or (output_dir / "gitleaks.json")
+    gitleaks_output = output_dir / "gitleaks.json"
+    if gitleaks_input.exists():
         try:
-            findings.extend(gitleaks_findings(gitleaks_path))
-            reports.append(gitleaks_path.name)
+            findings.extend(gitleaks_findings(gitleaks_input))
+            sanitize_gitleaks_report(gitleaks_input, gitleaks_output)
+            if gitleaks_input.resolve() != gitleaks_output.resolve():
+                gitleaks_input.unlink(missing_ok=True)
+            reports.append(gitleaks_output.name)
         except (OSError, ValueError, json.JSONDecodeError) as exc:
-            errors.append(f"{gitleaks_path.name}: {type(exc).__name__}")
+            if gitleaks_input.resolve() != gitleaks_output.resolve():
+                gitleaks_input.unlink(missing_ok=True)
+            errors.append(f"{gitleaks_input.name}: {type(exc).__name__}")
 
+    controls: list[dict[str, str]] = []
+    controls_path = output_dir / "demo-control-summary.json"
+    if controls_path.exists():
+        try:
+            controls_document = json.loads(controls_path.read_text(encoding="utf-8"))
+            raw_controls = controls_document.get("controls", [])
+            if not isinstance(raw_controls, list):
+                raise ValueError("positive-control list is invalid")
+            controls = [
+                {key: clean(item.get(key)) for key in ("id", "status", "expected", "finding_count")}
+                for item in raw_controls
+                if isinstance(item, dict)
+            ]
+            reports.append(controls_path.name)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            errors.append(f"{controls_path.name}: {type(exc).__name__}")
+
+    for finding in findings:
+        finding["scope"] = classification
     findings.sort(key=lambda item: (item["tool"], item["severity"], item["file"], item["line"], item["rule_id"]))
     commit = clean(os.environ.get("GITHUB_SHA", "local"))
     run_id = clean(os.environ.get("GITHUB_RUN_ID", "local"))
     summary = {
         "schema": "quantumshield.ci-security-summary.v1",
+        "classification": classification,
         "commit": commit,
         "run_id": run_id,
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "report_files": reports,
         "finding_count": len(findings),
         "severity_counts": dict(sorted(Counter(item["severity"] for item in findings).items())),
+        "positive_controls": controls,
         "parse_errors": errors,
         "findings": findings,
         "secret_values_included": False,
@@ -195,7 +281,10 @@ def main() -> int:
         writer = csv.DictWriter(stream, fieldnames=FIELDS, extrasaction="ignore")
         writer.writeheader()
         writer.writerows({field: safe_csv_cell(item.get(field, "")) for field in FIELDS} for item in findings)
-    (output_dir / "security-report.html").write_text(render_html(findings, reports, commit, run_id), encoding="utf-8")
+    (output_dir / "security-report.html").write_text(
+        render_html(findings, reports, commit, run_id, classification, controls),
+        encoding="utf-8",
+    )
 
     if errors:
         print("Some scanner reports could not be parsed: " + ", ".join(errors), file=sys.stderr)
@@ -205,6 +294,7 @@ def main() -> int:
     if step_summary:
         lines = [
             "## QuantumShield CI security report",
+            f"- Scope: **{classification}**",
             f"- Commit: `{commit}`",
             f"- Machine-readable reports: {', '.join(f'`{name}`' for name in reports) or 'none produced'}",
             f"- Findings: **{len(findings)}**",
@@ -212,6 +302,15 @@ def main() -> int:
             "- Gitleaks secret values are omitted; a zero count only covers reports actually produced.",
             "",
         ]
+        if controls:
+            lines.extend([
+                "### Synthetic positive-controls (separate from product findings)",
+                *[
+                    f"- `{item['id']}`: **{item['status']}**, {item['finding_count']} finding(s)"
+                    for item in controls
+                ],
+                "",
+            ])
         Path(step_summary).open("a", encoding="utf-8").write("\n".join(lines))
     print(f"Rendered {len(findings)} finding(s) from {len(reports)} report file(s).")
     return 0

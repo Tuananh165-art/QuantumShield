@@ -754,12 +754,13 @@ class Controls(unittest.TestCase):
         self.assertEqual(reports["with"]["if-no-files-found"], "ignore")
         self.assertNotIn("security-events: write", json.dumps(pipeline))
         secret_step = next(step for step in steps if step.get("id") == "secret")
-        self.assertIn(
+        self.assertIn('"$GITLEAKS"', secret_step["run"])
+        self.assertEqual(
+            pipeline["jobs"]["verify"]["env"]["GITLEAKS"],
             "ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f",
-            secret_step["run"],
         )
         self.assertEqual([step["id"] for step in steps if "id" in step],
-                         ["secret", "lint", "unit", "sast", "sca", "iac", "image", "attest"])
+                         ["secret", "lint", "unit", "sast", "sca", "iac", "image", "demo", "attest"])
         attest_step = next(step for step in steps if step.get("id") == "attest")["run"]
         cosign_installer = next(step for step in steps if step.get("uses", "").startswith("sigstore/cosign-installer@"))
         self.assertEqual(

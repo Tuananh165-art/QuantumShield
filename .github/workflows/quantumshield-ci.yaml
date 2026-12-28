@@ -16,12 +16,15 @@ jobs:
     env:
       TRIVY: ghcr.io/aquasecurity/trivy:0.61.1@sha256:91bcccab7cb503127b0d792db7c652c4e556c9ff30eeb0908b6ae1980d7727ad
       SEMGREP: semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8
+      GITLEAKS: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
       FALCO: falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: {persist-credentials: false}
       - name: Prepare security report directory
-        run: mkdir -p "$RUNNER_TEMP/quantumshield-reports"
+        run: |
+          mkdir -p "$RUNNER_TEMP/quantumshield-reports"
+          mkdir -p "$RUNNER_TEMP/quantumshield-gitleaks-raw"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with: {python-version: '3.14.7'}
       - uses: astral-sh/setup-uv@c7f87aa956e4c323abf06d5dec078e358f6b4d04 # v6.0.0
@@ -33,9 +36,9 @@ jobs:
         name: 1. Detect secrets in the checked-out tree
         continue-on-error: true
         run: >-
-          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports"
-          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
-          dir --redact --report-format json --report-path /reports/gitleaks.json /src
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/quantumshield-gitleaks-raw:/raw"
+          "$GITLEAKS"
+          dir --redact --report-format json --report-path /raw/gitleaks.json /src
       - id: lint
         name: 2. Lint workflows, verify security contracts and run local fixtures
         run: |
@@ -176,9 +179,20 @@ jobs:
             echo 'One or more OCI images contain HIGH or CRITICAL Trivy findings; reports were collected.' >&2
             exit 1
           fi
+      - id: demo
+        name: 8. Run isolated synthetic scanner positive controls
+        if: always()
+        continue-on-error: true
+        run: >-
+          python security/run_synthetic_security_demo.py
+          --work-dir "$RUNNER_TEMP/quantumshield-synthetic-work"
+          --reports-dir "$RUNNER_TEMP/quantumshield-demo-reports"
+          --gitleaks-image "$GITLEAKS"
+          --semgrep-image "$SEMGREP"
+          --trivy-image "$TRIVY"
       - id: attest
-        name: 8. Sign and verify digest-bound PR evidence with an ephemeral key
-        if: steps.secret.outcome == 'success' && steps.sast.outcome == 'success' && steps.sca.outcome == 'success' && steps.iac.outcome == 'success' && steps.image.outcome == 'success'
+        name: 9. Sign and verify digest-bound PR evidence with an ephemeral key
+        if: steps.secret.outcome == 'success' && steps.sast.outcome == 'success' && steps.sca.outcome == 'success' && steps.iac.outcome == 'success' && steps.image.outcome == 'success' && steps.demo.outcome == 'success'
         run: |
           umask 077
           trap 'rm -f "$RUNNER_TEMP/pr-key.key"; unset COSIGN_PASSWORD' EXIT
@@ -199,12 +213,28 @@ jobs:
             --bundle evidence/statement.sigstore.json "$RUNNER_TEMP/tampered"; then exit 1; fi
       - name: Render redacted security summary, HTML and CSV
         if: always()
-        run: python security/render_ci_security_report.py "$RUNNER_TEMP/quantumshield-reports"
+        run: >-
+          python security/render_ci_security_report.py
+          "$RUNNER_TEMP/quantumshield-reports"
+          --gitleaks-input "$RUNNER_TEMP/quantumshield-gitleaks-raw/gitleaks.json"
+      - name: Render explicitly labeled synthetic demo report
+        if: always()
+        run: >-
+          python security/render_ci_security_report.py
+          "$RUNNER_TEMP/quantumshield-demo-reports"
+          --classification "DEMO / SYNTHETIC POSITIVE CONTROLS — NOT PRODUCT FINDINGS"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
           name: quantumshield-security-reports-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/quantumshield-reports/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: quantumshield-security-demo-synthetic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/quantumshield-demo-reports/
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -221,11 +251,13 @@ jobs:
           TRIVY_SOURCE_OUTCOME: ${{ steps.sca.outcome }}
           KUSTOMIZE_IAC_OUTCOME: ${{ steps.iac.outcome }}
           TRIVY_IMAGES_OUTCOME: ${{ steps.image.outcome }}
+          SYNTHETIC_CONTROLS_OUTCOME: ${{ steps.demo.outcome }}
           EVIDENCE_SIGNING_OUTCOME: ${{ steps.attest.outcome }}
         run: |
           failed=0
           for outcome in "$GITLEAKS_OUTCOME" "$SEMGREP_OUTCOME" "$TRIVY_SOURCE_OUTCOME" \
-            "$KUSTOMIZE_IAC_OUTCOME" "$TRIVY_IMAGES_OUTCOME" "$EVIDENCE_SIGNING_OUTCOME"; do
+            "$KUSTOMIZE_IAC_OUTCOME" "$TRIVY_IMAGES_OUTCOME" "$SYNTHETIC_CONTROLS_OUTCOME" \
+            "$EVIDENCE_SIGNING_OUTCOME"; do
             if [ "$outcome" = failure ]; then failed=1; fi
           done
           if [ "$failed" -ne 0 ]; then
