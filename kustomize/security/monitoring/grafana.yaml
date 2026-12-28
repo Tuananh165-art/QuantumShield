@@ -36,7 +36,11 @@ data:
         {"datasource": {"type": "prometheus", "uid": "prometheus"}, "description": "Fixed category and weight labels show the 80/10/10 infrastructure/application/DFIR split. A slot is 1 only when its current signed proof matches owner-pinned trust; missing and unverified proofs are 0.", "fieldConfig": {"defaults": {"min": 0, "max": 1, "unit": "short"}, "overrides": []}, "gridPos": {"h": 8, "w": 24, "x": 0, "y": 24}, "id": 7, "title": "Runtime proof by fixed slot", "type": "table", "targets": [{"expr": "quantumshield_readiness_slot_verified", "format": "table", "instant": true, "legendFormat": "{{slot}}", "refId": "A"}]},
         {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"min": 0, "unit": "short"}, "overrides": []}, "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8}, "id": 4, "title": "Incidents", "type": "timeseries", "targets": [{"expr": "sum by (result) (rate(quantumshield_incidents_total[5m]))", "legendFormat": "{{result}}", "refId": "A"}]},
         {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"min": 0, "unit": "short"}, "overrides": []}, "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8}, "id": 5, "title": "Pods isolated", "type": "timeseries", "targets": [{"expr": "sum(rate(quantumshield_pods_isolated_total[5m]))", "legendFormat": "isolated", "refId": "A"}]},
-        {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"min": 0, "unit": "short"}, "overrides": []}, "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16}, "id": 6, "title": "Forensics evidence signatures", "type": "stat", "targets": [{"expr": "quantumshield_forensics_signed_total", "refId": "A"}]}
+        {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"min": 0, "unit": "short"}, "overrides": []}, "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16}, "id": 6, "title": "Forensics evidence signatures", "type": "stat", "targets": [{"expr": "quantumshield_forensics_signed_total", "refId": "A"}]},
+        {"datasource": {"type": "prometheus", "uid": "prometheus"}, "description": "1 means Prometheus successfully scraped the target. This is endpoint reachability, not proof an application workflow succeeded.", "fieldConfig": {"defaults": {"min": 0, "max": 1, "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}}, "overrides": []}, "gridPos": {"h": 6, "w": 24, "x": 0, "y": 32}, "id": 8, "title": "Prometheus scrape target health (1 = up)", "type": "stat", "targets": [{"expr": "max by (job) (up{job=~\"prometheus|grafana|quantumshield-orchestrator\"})", "instant": true, "legendFormat": "{{job}}", "refId": "A"}]},
+        {"datasource": {"type": "prometheus", "uid": "prometheus"}, "fieldConfig": {"defaults": {"min": 0, "unit": "short"}, "overrides": []}, "gridPos": {"h": 8, "w": 12, "x": 0, "y": 38}, "id": 9, "title": "AI incident narratives by analysis source", "type": "timeseries", "targets": [{"expr": "sum by (source) (rate(quantumshield_llm_analyses_total[5m]))", "legendFormat": "{{source}}", "refId": "A"}]},
+        {"datasource": {"type": "prometheus", "uid": "prometheus"}, "description": "1 means the latest signed NGINX deployment proof is fresh and matches the pinned deployment identity. This panel is not a live TLS handshake probe; run the OpenSSL probe for handshake evidence.", "fieldConfig": {"defaults": {"min": 0, "max": 1, "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}}, "overrides": []}, "gridPos": {"h": 7, "w": 12, "x": 12, "y": 38}, "id": 10, "title": "PQC NGINX deployment proof (fresh and trusted)", "type": "stat", "targets": [{"expr": "quantumshield_readiness_slot_verified{slot=\"nginx_origin_tls\"}", "refId": "A"}]},
+        {"datasource": {"type": "prometheus", "uid": "prometheus"}, "description": "1 means the latest signed ML-DSA-65 forensic signer proof is fresh and trusted. ML-DSA is used for signatures, not encryption.", "fieldConfig": {"defaults": {"min": 0, "max": 1, "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}}, "overrides": []}, "gridPos": {"h": 7, "w": 12, "x": 0, "y": 46}, "id": 11, "title": "ML-DSA-65 forensic signer proof", "type": "stat", "targets": [{"expr": "quantumshield_readiness_slot_verified{slot=\"forensic_manifest\"}", "refId": "A"}]}
       ],
       "refresh": "30s",
       "schemaVersion": 39,
@@ -62,6 +66,8 @@ spec:
   template:
     metadata:
       labels: {app: grafana, quantumshield.io/network-state: active}
+      annotations:
+        checksum/grafana-provisioning: "sha256:7b0de3a489e31356bc709f05f855f3d84417dcb7f9ec27743f82a2ddfdcc6fe6"
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -80,6 +86,7 @@ spec:
           valueFrom: {secretKeyRef: {name: quantumshield-grafana-auth, key: admin-password}}
         - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
         - {name: GF_AUTH_ANONYMOUS_ENABLED, value: "false"}
+        - {name: GF_METRICS_ENABLED, value: "true"}
         - {name: GF_PATHS_PROVISIONING, value: /etc/grafana/provisioning}
         startupProbe:
           httpGet: {path: /api/health, port: http}

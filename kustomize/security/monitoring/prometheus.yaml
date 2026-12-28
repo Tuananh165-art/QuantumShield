@@ -10,6 +10,8 @@ spec:
   template:
     metadata:
       labels: {app: prometheus, app.kubernetes.io/name: prometheus, quantumshield.io/network-state: active}
+      annotations:
+        checksum/prometheus-config: "sha256:4604bc859ac89d7600fddcdffa473d55b84c063ddc1c48bd88e035b6cbe0c081"
     spec:
       automountServiceAccountToken: false
       securityContext:

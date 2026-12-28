@@ -31,7 +31,11 @@ jobs:
         with: {cosign-release: v3.1.6}
       - id: secret
         name: 1. Detect secrets in the checked-out tree
-        run: docker run --rm -v "$PWD:/src:ro" ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f dir --redact /src
+        continue-on-error: true
+        run: >-
+          docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports"
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          dir --redact --report-format json --report-path /reports/gitleaks.json /src
       - id: lint
         name: 2. Lint workflows, verify security contracts and run local fixtures
         run: |
@@ -65,6 +69,7 @@ jobs:
           uv run --locked --extra dev pytest
       - id: sast
         name: 4. Test rules and reject weak Go cryptography
+        continue-on-error: true
         run: |
           semgrep_test_status=0
           semgrep_scan_status=0
@@ -78,9 +83,11 @@ jobs:
           if [ "$semgrep_test_status" -ne 0 ] || [ "$semgrep_scan_status" -ne 0 ]; then exit 1; fi
       - id: sca
         name: 5. Reject high or critical dependency vulnerabilities
+        continue-on-error: true
         run: docker run --rm -v "$PWD:/src:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format sarif --output /reports/trivy-source.sarif /src/src
       - id: iac
         name: 6. Test admission and scan the rendered deployment and IaC
+        continue-on-error: true
         run: |
           kyverno_dir="$RUNNER_TEMP/kyverno"
           kyverno_asset=kyverno-cli_v1.20.0_linux_x86_64.tar.gz
@@ -131,6 +138,7 @@ jobs:
         run: |
           docker buildx create --name qs-pr --driver docker-container --use
           mkdir -p "$RUNNER_TEMP/oci" evidence
+          image_scan_status=0
           go_inventory='[]'
           for service in frontend checkoutservice productcatalogservice shippingservice; do
             go_archive="$RUNNER_TEMP/oci/$service.tar"
@@ -143,7 +151,7 @@ jobs:
             go_hash=${go_digest#sha256:}
             go_actual=$(tar -xOf "$go_archive" "blobs/sha256/$go_hash" | sha256sum | cut -d ' ' -f1)
             test "$go_actual" = "$go_hash"
-            docker run --rm -v "$go_layout:/image:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" image --input /image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format sarif --output "/reports/trivy-go-$service.sarif"
+            docker run --rm -v "$go_layout:/image:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" image --input /image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format sarif --output "/reports/trivy-go-$service.sarif" || image_scan_status=1
             go_sbom="evidence/sbom-$service.cdx.json"
             docker run --rm -v "$go_layout:/image:ro" -v "$PWD/evidence:/evidence" "$TRIVY" image --input /image --format cyclonedx --output "/evidence/sbom-$service.cdx.json"
             go_sbom_hash=$(sha256sum "$go_sbom" | cut -d ' ' -f1)
@@ -161,11 +169,16 @@ jobs:
           actual=$(tar -xOf "$image_archive" "blobs/sha256/$hash" | sha256sum | cut -d ' ' -f1)
           test "$actual" = "$hash"
           echo "hash=$hash" >> "$GITHUB_OUTPUT"
-          docker run --rm -v "$image_layout:/image:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" image --input /image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format sarif --output /reports/trivy-image.sarif
+          docker run --rm -v "$image_layout:/image:ro" -v "$RUNNER_TEMP/quantumshield-reports:/reports" "$TRIVY" image --input /image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format sarif --output /reports/trivy-image.sarif || image_scan_status=1
           docker run --rm -v "$image_layout:/image:ro" "$TRIVY" image --input /image --format cyclonedx > evidence/sbom.cdx.json
           python security/image_evidence.py "$hash" evidence
+          if [ "$image_scan_status" -ne 0 ]; then
+            echo 'One or more OCI images contain HIGH or CRITICAL Trivy findings; reports were collected.' >&2
+            exit 1
+          fi
       - id: attest
         name: 8. Sign and verify digest-bound PR evidence with an ephemeral key
+        if: steps.secret.outcome == 'success' && steps.sast.outcome == 'success' && steps.sca.outcome == 'success' && steps.iac.outcome == 'success' && steps.image.outcome == 'success'
         run: |
           umask 077
           trap 'rm -f "$RUNNER_TEMP/pr-key.key"; unset COSIGN_PASSWORD' EXIT
@@ -184,6 +197,9 @@ jobs:
           echo tamper > "$RUNNER_TEMP/tampered"
           if cosign verify-blob --key evidence/pr-key.pub \
             --bundle evidence/statement.sigstore.json "$RUNNER_TEMP/tampered"; then exit 1; fi
+      - name: Render redacted security summary, HTML and CSV
+        if: always()
+        run: python security/render_ci_security_report.py "$RUNNER_TEMP/quantumshield-reports"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
@@ -192,7 +208,27 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: steps.attest.outcome == 'success'
         with:
           name: pr-evidence-orchestrator-sha256-${{ steps.image.outputs.hash }}
           path: evidence/
           if-no-files-found: error
+      - name: Enforce security gates after report export
+        if: always()
+        env:
+          GITLEAKS_OUTCOME: ${{ steps.secret.outcome }}
+          SEMGREP_OUTCOME: ${{ steps.sast.outcome }}
+          TRIVY_SOURCE_OUTCOME: ${{ steps.sca.outcome }}
+          KUSTOMIZE_IAC_OUTCOME: ${{ steps.iac.outcome }}
+          TRIVY_IMAGES_OUTCOME: ${{ steps.image.outcome }}
+          EVIDENCE_SIGNING_OUTCOME: ${{ steps.attest.outcome }}
+        run: |
+          failed=0
+          for outcome in "$GITLEAKS_OUTCOME" "$SEMGREP_OUTCOME" "$TRIVY_SOURCE_OUTCOME" \
+            "$KUSTOMIZE_IAC_OUTCOME" "$TRIVY_IMAGES_OUTCOME" "$EVIDENCE_SIGNING_OUTCOME"; do
+            if [ "$outcome" = failure ]; then failed=1; fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo 'One or more security or evidence gates failed. Download quantumshield-security-reports for redacted HTML/CSV/SARIF details.' >&2
+            exit 1
+          fi
