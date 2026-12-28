@@ -127,7 +127,7 @@ foreach ($instance in $instanceRows) {
 }
 ```
 
-`curl.exe -k` ở đây chỉ kiểm tra khả năng truy cập HTTP qua certificate hiện tại; nó **bỏ qua xác thực certificate**, nên không phải bằng chứng TLS đáng tin cậy. Nếu không có EC2 public IP hoặc curl timeout, ghi nhận lỗi và kiểm tra route/security group từ máy operator. IP của NodePort qua EC2 có thể đổi khi node được thay thế; ảnh cũ không chứng minh URL hiện tại.
+`curl.exe -k` ở đây chỉ kiểm tra khả năng truy cập HTTP qua certificate hiện tại; nó **bỏ qua xác thực certificate**, nên không phải bằng chứng TLS đáng tin cậy. Bản Windows có thể dùng Schannel; nếu `curl.exe` báo TLS alert/`HTTP 000`, chỉ kết luận lần curl đó không hoàn tất handshake. Không kết luận ứng dụng hỏng khi OpenSSL probe với group hybrid đã thành công; thử URL trong trình duyệt hiện đại hoặc dùng một HTTP probe có hỗ trợ đúng TLS group. Nếu không có EC2 public IP hoặc mọi TLS client đều timeout, ghi nhận lỗi và kiểm tra route/security group từ máy operator. IP của NodePort qua EC2 có thể đổi khi node được thay thế; ảnh cũ không chứng minh URL hiện tại.
 
 ## 2. Chứng minh hybrid PQC TLS trên public AWS gateway
 
@@ -317,9 +317,9 @@ Chỉ commit khi `git diff --cached --name-status` liệt kê đúng ba file doc
 ## Trạng thái bằng chứng theo log operator ngày 28-12-2026
 
 - Bốn Argo Applications: `kyverno`, `quantumshield-aws`, `quantumshield-policies`, `quantumshield-root` đều `Synced/Healthy`; ba app Git-tracked ở revision `0c4f5e4305187030c1572e85632402ae590dacf5`.
-- Pods/imageID: operator đã thu được imageID; các workload ứng dụng và AI/MCP hiển thị Ready với 0 restart trong bảng gửi. `ai-agent-orchestrator` và năm MCP dùng runtime image digest `sha256:b76923e4ba1f5bcb44304d6a26c2fa56486df57a4d9c8a7c04f3b04c73b9339f`. Pod `argocd-ecr-credential-refresh-29974320-mwmt5` hiển thị `0/1`; cần xem `.status.phase`/Job owner trước khi kết luận đó là Pod lỗi hay Job đã hoàn thành.
-- NodePort/PQC: probe live tới `3.25.98.192:30443` báo `Verification: OK`, đúng SAN và negotiated group `X25519MLKEM768`. Đây là bằng chứng handshake hybrid tại thời điểm probe, dùng self-signed certificate làm trust anchor; chưa đồng nghĩa certificate public-domain.
+- Pods/imageID: operator đã thu được imageID; các workload dài hạn và AI/MCP hiển thị Ready với 0 restart trong bảng gửi. `ai-agent-orchestrator` và năm MCP dùng runtime image digest `sha256:b76923e4ba1f5bcb44304d6a26c2fa56486df57a4d9c8a7c04f3b04c73b9339f`. Pod `argocd-ecr-credential-refresh-29974320-mwmt5` có phase `Succeeded`; Job `argocd-ecr-credential-refresh-29974320` là `Complete 1/1`. `0/1` là trạng thái bình thường của Pod Job đã kết thúc.
+- NodePort/PQC: OpenSSL probe tới `3.25.98.192:30443` báo `Verification: OK`, đúng SAN và negotiated group `X25519MLKEM768`. Đây là bằng chứng handshake hybrid tại thời điểm probe, dùng self-signed certificate làm trust anchor; chưa đồng nghĩa certificate public-domain. Lần `curl.exe` Windows sau đó báo Schannel `SEC_E_ILLEGAL_MESSAGE` và HTTP `000`; vì vậy lần curl đó chưa chứng minh HTTP response, nhưng không phủ định OpenSSL handshake thành công.
 - WORM: bucket read-back báo Object Lock `Enabled`, default `COMPLIANCE` 30 ngày. Object test riêng trả VersionId; retention read-back là `COMPLIANCE` tới `2026-12-29T14:39:24Z`; xóa đúng version bị S3 từ chối với thông báo object được bảo vệ bởi Object Lock. Không thử xóa version này trước thời hạn.
 - Incident end-to-end trên EKS: chưa có harness an toàn; bước 4 là gap implementation, không phải thao tác manual có thể chạy ngay.
 - DeepSeek: local synthetic path đã chạy; EKS hiện giữ disabled theo source configuration.
-- Lệnh mapping EC2 trong phiên bản trước có bug xử lý nested JSON array và tạo URL chứa `System.Object[]`; bản checklist hiện tại đã đổi sang lookup từng private IP để tránh lỗi đó. Operator đã tự chọn IP `3.25.98.192` cho PQC probe thành công.
+- Lệnh mapping EC2 trong phiên bản trước có bug xử lý nested JSON array và tạo URL chứa `System.Object[]`; bản checklist hiện tại đã đổi sang lookup từng private IP để tránh lỗi đó. Operator đã tự chọn IP `3.25.98.192` cho PQC probe thành công. Cần mở storefront qua trình duyệt hoặc probe HTTP tương thích hybrid để chốt trang hiện tại; không dùng riêng kết quả `curl.exe` Schannel này để kết luận gateway down.
