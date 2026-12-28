@@ -5,29 +5,31 @@
 
 ## Kết luận ngắn
 
-QuantumShield có vertical slice đã được triển khai trên EKS theo log và ảnh do operator cung cấp: storefront công khai, NGINX TLS gateway có cấu hình hybrid PQC, Argo CD/GitOps, microservices, AI Agent LangGraph, năm MCP service và Grafana/Prometheus. Trên HEAD `0c4f5e43`, bốn workflow push được GitHub ghi nhận đều thành công. Lượt kiểm tra trực tiếp từ phiên Codex ngày 28-12-2026 bị chặn ở proxy cục bộ `127.0.0.1:9`; đây **không phải** bằng chứng EKS hoặc AWS đang lỗi. Vì vậy trạng thái live dưới đây phải được đối chiếu lại từ PowerShell/operator network trước buổi demo.
+QuantumShield có vertical slice đã được triển khai trên EKS theo log operator: storefront công khai, NGINX TLS gateway hybrid PQC, Argo CD/GitOps, microservices, AI Agent LangGraph, năm MCP service và Grafana/Prometheus. Trên HEAD `0c4f5e43`, bốn workflow push được GitHub ghi nhận đều thành công. Log operator ngày 28-12-2026 xác nhận bốn Argo Application `Synced/Healthy`, một handshake TLS đã xác thực certificate và thương lượng `X25519MLKEM768`, cùng một S3 test version bị Object Lock bảo vệ. Đây là snapshot theo thời điểm; một Pod `argocd-ecr-credential-refresh` hiển thị `0/1` và cần kiểm tra phase/Job owner trước khi khẳng định mọi Pod Ready. Phiên Codex không truy cập AWS qua proxy `127.0.0.1:9`; kết quả trong checklist được phân biệt rõ là do operator cung cấp.
 
 - Public gateway được cấu hình TLS 1.3 chỉ cho phép nhóm hybrid `X25519MLKEM768`. Việc mở trang HTTPS chứng minh endpoint truy cập được, nhưng tự nó chưa chứng minh phiên AWS thực tế đã thương lượng hybrid group.
 - Gateway PQC bảo vệ ingress vào storefront. Chưa có bằng chứng rằng mọi kết nối east-west giữa microservice trong EKS dùng PQC; Istio Ambient pilot không nằm trong AWS overlay đang chạy.
 - ML-DSA-65 được dùng để ký/xác minh manifest forensic trong code. Chữ ký không tự chứng minh nguồn dữ liệu đúng hoặc S3 Object Lock/WORM đã enforce như mong đợi.
+- WORM đã được kiểm tra trên bucket thật bằng object riêng: default `COMPLIANCE` 30 ngày; version test có retention một ngày và thao tác xóa trả thông báo object được bảo vệ bởi Object Lock. Version test chưa hết hạn, không thử xóa lại trước `2026-12-29T14:39:24Z`.
 - AI Agent và MCP có code thật. Local walkthrough đã báo `analysis_source=deepseek` trên dữ liệu synthetic; MCP của walkthrough là fixture trong bộ nhớ. Chưa có bằng chứng DeepSeek đang chạy trên EKS; GitHub remediation vẫn là mock preview.
-- Operator gần đây đã gửi đầu ra Argo với bốn Application `Synced/Healthy`. Đây là ảnh chụp tại thời điểm operator chạy lệnh, chưa phải read-back mới trong phiên rà soát này.
+- Operator ngày 28-12-2026 gửi đầu ra Argo với bốn Application `Synced/Healthy` ở revision `0c4f5e43`. Đây là ảnh chụp tại thời điểm operator chạy lệnh.
 - Storefront có thể truy cập qua public NodePort; IP node public không phải Elastic IP và có thể thay đổi khi node bị thay thế.
 
 ### Bảng trạng thái theo bằng chứng
 
 | Hạng mục | Có trong code/config | Bằng chứng runtime gần nhất | Kết luận |
 |---|---|---|---|
-| EKS/microservices | Terraform, manifests, Argo CD | Đầu ra operator gần nhất: bốn Application `Synced/Healthy`; chưa refresh được từ phiên này | Đã triển khai theo bằng chứng operator; cần chụp Pods/imageID hiện tại |
-| Public storefront | NGINX NodePort `30443` | Ảnh operator gần đây hiển thị `https://3.26.195.229:30443/`; chưa probe lại trong phiên này | Public NodePort tại thời điểm ảnh; IP có thể đổi, certificate không phải public-domain PKI |
-| Hybrid PQC TLS ingress | NGINX/OpenSSL TLS 1.3 + `X25519MLKEM768`, không fallback classical-only | Chưa có handshake probe AWS đã xác minh certificate và ghi negotiated group | Cấu hình có; runtime group trên AWS chưa chứng minh |
-| ML-DSA evidence | FIPS 204 ML-DSA-65 trong `evidence.py` | Chưa đối chiếu receipt AWS mới độc lập | Primitive implement; cần kiểm tra receipt và retention riêng |
+| EKS/microservices | Terraform, manifests, Argo CD | Bốn Application `Synced/Healthy` ở revision `0c4f5e43`; AI orchestrator và năm MCP chạy digest `sha256:b76923e4ba1f5bcb44304d6a26c2fa56486df57a4d9c8a7c04f3b04c73b9339f`. Một refresh Job Pod là `0/1`, phase chưa có trong bảng | Đã triển khai theo log operator; cần xem phase Job Pod trước khi kết luận mọi Pod Ready |
+| Public storefront | NGINX NodePort `30443` | Node `3.25.98.192` trả lời TLS probe thành công; trước đó operator đã mở trang storefront ở IP node khác | NodePort truy cập được tại thời điểm probe; IP có thể đổi, certificate không phải public-domain PKI |
+| Hybrid PQC TLS ingress | NGINX/OpenSSL TLS 1.3 + `X25519MLKEM768`, không fallback classical-only | OpenSSL báo `Verification: OK`, hostname SAN đúng và negotiated group `X25519MLKEM768` trên `3.25.98.192:30443` | Đã có bằng chứng runtime hybrid TLS cho endpoint/time cụ thể; trust dùng self-signed certificate được pin từ Secret |
+| ML-DSA evidence | FIPS 204 ML-DSA-65 trong `evidence.py` | Chưa đối chiếu receipt AWS mới độc lập | Primitive implement; cần kiểm tra receipt/verify riêng, không suy ra từ WORM test |
+| S3 Object Lock/WORM | Bucket versioning và default retention COMPLIANCE 30 ngày | Object test riêng: VersionId được trả về; `get-object-retention` xác nhận COMPLIANCE tới `2026-12-29T14:39:24Z`; delete đúng version bị từ chối vì Object Lock | WORM được chứng minh cho version test và thời điểm này; không suy rộng thành kiểm toán mọi receipt/evidence |
 | DevSecOps CI | Nhiều workflow, trong đó có workflow 8-stage | Bốn workflow push gắn với HEAD `0c4f5e43` thành công | CI tương ứng xanh; release publisher/GitOps vẫn có bước operator |
 | AI LangGraph/MCP | Graph 7 node, 5 MCP endpoint riêng | Pods từng được operator quan sát Running; chưa có test live MCP flow trên EKS | Đã implement; một số adapter mock, hành động thật cần human approval |
 | Monitoring | Grafana/Prometheus manifests | Pod Grafana/Prometheus từng Running | Có UI nội bộ; không mở public NodePort |
 | Falco trên AWS | Rules/workflow trong repo | Không thấy Falco/Falcosidekick Pod trong snapshot gần nhất | Runtime detection chưa được chứng minh |
 
-Snapshot EKS trên là ảnh chụp theo thời điểm, không phải kiểm tra liên tục. Lệnh AWS CLI và kubectl từ phiên Codex ngày 28-12-2026 gặp proxy cục bộ `127.0.0.1:9`; không được diễn giải lỗi của shell này thành lỗi project AWS. Operator cần chạy checklist trong [hướng dẫn thu thập bằng chứng runtime](11-runtime-evidence-closeout.md) từ PowerShell có đường kết nối tới project.
+Snapshot EKS trên là ảnh chụp theo thời điểm, không phải kiểm tra liên tục. Object test WORM còn bị khóa tới `2026-12-29T14:39:24Z`; không xóa trước hạn. Incident/containment end-to-end trên EKS và DeepSeek trên EKS vẫn chưa được chứng minh. Lệnh mapping EC2 đã được sửa trong [hướng dẫn thu thập bằng chứng runtime](11-runtime-evidence-closeout.md); phiên Codex vẫn bị proxy cục bộ `127.0.0.1:9` chặn khỏi AWS.
 
 ## 1. Kiến trúc và luồng hoạt động
 
