@@ -79,7 +79,12 @@ Manifest Kubernetes trên chỉ được scanner đọc từ thư mục tạm. *
 
    Mỗi artifact có `security-report.html`, `security-findings.csv`, `security-summary.json` và SARIF đầu vào phù hợp. Artifact được giữ 7 ngày theo cấu hình workflow.
 
-6. Mở `security-report.html` bằng trình duyệt. Với artifact thật, đọc commit, phạm vi, report đầu vào và số phát hiện. Với artifact demo, trước tiên chỉ banner `DEMO / SYNTHETIC POSITIVE CONTROLS — NOT PRODUCT FINDINGS`, sau đó bảng positive-control; CSV cũng có cột `scope` để không nhầm hai loại kết quả.
+6. Mở `security-report.html` bằng trình duyệt. Báo cáo có thẻ tổng quan màu theo mức độ, nhãn chữ ở từng phát hiện và sắp xếp mức nghiêm trọng cao nhất trước. Với artifact thật, đọc commit, phạm vi, report đầu vào và số phát hiện. Với artifact demo, trước tiên đọc banner `DEMO / SYNTHETIC POSITIVE CONTROLS — NOT PRODUCT FINDINGS`, sau đó bảng positive-control; CSV cũng có cột `scope` để không nhầm hai loại kết quả.
+
+### Cách đọc màu và CSV
+
+- Đỏ: `CRITICAL` hoặc secret nghi vấn; cam: `HIGH`/`ERROR`; vàng: `MEDIUM`/`WARNING`; xanh dương: `LOW`/`NOTE`; xám: chưa phân loại. Trạng thái không có phát hiện và positive-control đạt dùng xanh lá. Mỗi màu luôn đi cùng nhãn chữ.
+- CSV là định dạng dữ liệu văn bản, **không hỗ trợ CSS hay màu ô**. File CSV được sắp xếp phát hiện nghiêm trọng trước và có thêm `severity_label_vi` cùng `severity_rank` (số nhỏ hơn là ưu tiên cao hơn) để lọc/sắp xếp trong Excel. Muốn tô màu ô trong Excel, dùng Conditional Formatting theo cột `severity`; màu HTML đã có sẵn khi mở `security-report.html`.
 
 ## Kịch bản quay video hackathon (khoảng 4–6 phút)
 
