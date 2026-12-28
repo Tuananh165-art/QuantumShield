@@ -160,7 +160,7 @@ Operator đã gửi ảnh storefront tại `https://3.26.195.229:30443/` trong l
 
 Argo CD, Grafana, Prometheus, AI UI và MCP được để nội bộ. Không đổi sang public NodePort chỉ để demo; dashboard quản trị public làm tăng rủi ro. Mỗi lệnh dưới chạy trong **một PowerShell riêng** để tunnel tiếp tục mở.
 
-Trong từng cửa sổ:
+Mỗi cửa sổ PowerShell là một process riêng nên biến `$ctx` và `$env:KUBECONFIG` không tự truyền sang cửa sổ khác. Chạy block sau ở đầu **từng cửa sổ**, rồi mới mở tunnel:
 
 ```powershell
 $profile = 'quantumshield-project'
@@ -170,10 +170,13 @@ $env:AWS_PROFILE = $profile
 $env:AWS_REGION = $region
 $env:AWS_DEFAULT_REGION = $region
 $env:KUBECONFIG = Join-Path $env:LOCALAPPDATA 'Temp\quantumshield-kubeconfig'
+if (-not (Test-Path -LiteralPath $env:KUBECONFIG)) { throw 'Không tìm thấy kubeconfig EKS đã tạo.' }
 kubectl config use-context $ctx
 if ($LASTEXITCODE -ne 0) { throw 'Không chọn được kube context.' }
-kubectl get pods -A
+kubectl get pods -n monitoring
 ```
+
+Không đặt `--context $ctx` trong lệnh port-forward nếu chưa xác nhận `$ctx` có giá trị trong chính cửa sổ đó. Khi biến rỗng, kubectl có thể hiểu `-n` là giá trị của `--context`, rồi dùng kubeconfig mặc định trỏ sang cluster khác.
 
 Nếu trả `Unauthorized`, chạy `aws login --profile quantumshield-project`, rồi cập nhật context:
 
@@ -181,21 +184,23 @@ Nếu trả `Unauthorized`, chạy `aws login --profile quantumshield-project`, 
 aws eks update-kubeconfig --name quantumshield --region ap-southeast-2 --profile quantumshield-project --kubeconfig $env:KUBECONFIG --alias quantumshield-eks-quantumshield
 ```
 
-Mở từng tunnel:
+Mỗi tunnel chạy trong một PowerShell riêng; để cửa sổ đó mở trong lúc dùng dashboard. Vì block bootstrap phía trên đã chọn đúng context, lệnh port-forward không cần `--context`:
 
 ```powershell
 # AI Incident + HITL và DevSecOps map
-kubectl port-forward --context $ctx -n security-ops svc/ai-agent-orchestrator 18080:8080
+kubectl -n security-ops port-forward svc/ai-agent-orchestrator 18080:8080
 
 # Grafana
-kubectl port-forward --context $ctx -n monitoring svc/grafana 13000:3000
+kubectl -n monitoring port-forward svc/grafana 13000:3000
 
 # Prometheus
-kubectl port-forward --context $ctx -n monitoring svc/prometheus 19090:9090
+kubectl -n monitoring port-forward svc/prometheus 19090:9090
 
 # Argo CD
-kubectl port-forward --context $ctx -n argocd svc/argocd-server 18081:443
+kubectl -n argocd port-forward svc/argocd-server 18081:443
 ```
+
+Nếu port-forward báo `context was not found for specified context: -n`, dừng lệnh: `$ctx` rỗng trong cửa sổ hiện tại. Nếu kubectl timeout tới endpoint lạ như `35.198.210.94`, kiểm tra lại `$env:KUBECONFIG` và context; đừng sửa Security Group/EKS endpoint chỉ dựa trên lỗi từ kubeconfig mặc định. Nếu file kubeconfig EKS chưa có hoặc cũ, xác thực AWS project/Region rồi chạy lại `aws eks update-kubeconfig` ở bước trên.
 
 | UI | URL | Nội dung |
 |---|---|---|
