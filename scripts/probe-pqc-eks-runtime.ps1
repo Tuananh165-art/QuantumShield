@@ -278,6 +278,31 @@ if ($candidateRelease) {
                 }
             }
             policyTypes = @('Ingress', 'Egress')
+            # The production nginx config resolves frontend.boutique.svc.cluster.local
+            # during startup. Keep ingress denied and allow only DNS to CoreDNS so the
+            # isolated candidate can start; it cannot reach the frontend or other egress.
+            egress = @(
+                [ordered]@{
+                    to = @(
+                        [ordered]@{
+                            namespaceSelector = [ordered]@{
+                                matchLabels = [ordered]@{
+                                    'kubernetes.io/metadata.name' = 'kube-system'
+                                }
+                            }
+                            podSelector = [ordered]@{
+                                matchLabels = [ordered]@{
+                                    'k8s-app' = 'kube-dns'
+                                }
+                            }
+                        }
+                    )
+                    ports = @(
+                        [ordered]@{ protocol = 'UDP'; port = 53 }
+                        [ordered]@{ protocol = 'TCP'; port = 53 }
+                    )
+                }
+            )
         }
     }
     $candidatePolicyManifestPath = Join-Path ([IO.Path]::GetTempPath()) ("qshield-pqc-candidate-policy-$([guid]::NewGuid().ToString('N')).json")
