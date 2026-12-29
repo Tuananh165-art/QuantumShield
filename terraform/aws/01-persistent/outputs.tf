@@ -26,6 +26,16 @@ output "github_inspect_role_arn" {
   value = aws_iam_role.github_inspect.arn
 }
 
+output "release_signing_key_arn" {
+  description = "Single-Region ML-DSA-65 KMS key used to sign release manifests."
+  value       = aws_kms_key.release_signing.arn
+}
+
+output "release_signer_role_arn" {
+  description = "Short-lived role allowed to sign QuantumShield releases with ML_DSA_SHAKE_256."
+  value       = aws_iam_role.release_signer.arn
+}
+
 output "evidence_bucket_name" {
   description = "S3 bucket name for QS_S3_BUCKET in the AWS overlay."
   value       = aws_s3_bucket.evidence.bucket

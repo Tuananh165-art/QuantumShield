@@ -167,6 +167,29 @@ run "protect_evidence" {
   }
 }
 
+run "protect_release_signing_key_and_limit_signer" {
+  command = plan
+
+  assert {
+    condition = (
+      aws_kms_key.release_signing.customer_master_key_spec == "ML_DSA_65" &&
+      aws_kms_key.release_signing.key_usage == "SIGN_VERIFY" &&
+      !aws_kms_key.release_signing.multi_region &&
+      aws_kms_key.release_signing.deletion_window_in_days == 30 &&
+      aws_kms_alias.release_signing.name == "alias/${var.name}/release-signing" &&
+      jsondecode(aws_iam_role.release_signer.assume_role_policy).Statement[0].Action == "sts:AssumeRole" &&
+      jsondecode(aws_iam_role.release_signer.assume_role_policy).Statement[0].Condition.ArnEquals["aws:PrincipalArn"] == "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/AccountFullAccessRole" &&
+      toset(jsondecode(aws_iam_role_policy.release_signer.policy).Statement[0].Action) == toset(["kms:Sign"]) &&
+      jsondecode(aws_iam_role_policy.release_signer.policy).Statement[0].Resource == aws_kms_key.release_signing.arn &&
+      jsondecode(aws_iam_role_policy.release_signer.policy).Statement[0].Condition.StringEquals["kms:SigningAlgorithm"] == "ML_DSA_SHAKE_256" &&
+      toset(jsondecode(aws_iam_role_policy.release_signer.policy).Statement[1].Action) == toset(["kms:DescribeKey", "kms:GetPublicKey"]) &&
+      output.release_signing_key_arn == aws_kms_key.release_signing.arn &&
+      output.release_signer_role_arn == aws_iam_role.release_signer.arn
+    )
+    error_message = "Release signatures must use a retained single-Region ML-DSA-65 key and a narrowly scoped signer role."
+  }
+}
+
 run "bind_github_inspection_role_to_immutable_repository_subject" {
   command = plan
 

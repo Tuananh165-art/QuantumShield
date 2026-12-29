@@ -5,10 +5,19 @@ param(
     [switch]$Publish,
     [string]$ExistingTag,
     [string]$OutputPath,
+    [switch]$GenerateSboms,
     [switch]$SelfTest
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Assert-QsCleanSourceWorkingTree([string]$RepositoryRoot) {
+    $status = & git -C $RepositoryRoot status --porcelain=v1 --untracked-files=all
+    if ($LASTEXITCODE -ne 0) { throw 'Could not inspect source Git working-tree status before publishing.' }
+    if (-not [string]::IsNullOrWhiteSpace(($status | Out-String))) {
+        throw 'AWS ECR publish requires a clean source working tree; no release images were built.'
+    }
+}
 
 function Get-QsEcrScanGateResult([string]$Status, [object]$CompletedAt, [object]$SeverityCounts) {
     if ($Status -in @('FAILED', 'UNSUPPORTED_IMAGE', 'FINDINGS_UNAVAILABLE', 'LIMIT_EXCEEDED', 'SCAN_ELIGIBILITY_EXPIRED')) {
@@ -407,6 +416,9 @@ if (($Publish -and -not [string]::IsNullOrWhiteSpace($ExistingTag)) -or
     (-not $Publish -and [string]::IsNullOrWhiteSpace($ExistingTag))) {
     throw 'Choose exactly one mode: -Publish to build/push, or -ExistingTag to verify an already published release without pushing.'
 }
+if ($GenerateSboms -and [string]::IsNullOrWhiteSpace($OutputPath)) {
+    throw '-GenerateSboms requires -OutputPath so the SBOM hashes can be recorded in the publisher report.'
+}
 
 $requiredCommands = @('terraform', 'aws', 'docker', 'cosign', 'helm')
 if ($Publish) { $requiredCommands += @('skaffold', 'git') }
@@ -432,7 +444,9 @@ if ($LASTEXITCODE -ne 0 -or $buildxVersion -notmatch 'github\.com/docker/buildx 
 }
 
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+if ($Publish) { Assert-QsCleanSourceWorkingTree -RepositoryRoot $repoRoot }
 $reportPath = $null
+$sbomDirectoryPath = $null
 if ($OutputPath) {
     $reportPath = [System.IO.Path]::GetFullPath($OutputPath)
     $repoPrefix = $repoRoot.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
@@ -451,6 +465,13 @@ if ($OutputPath) {
         }
         $parentPath = [IO.Directory]::GetParent($ancestor.FullName)
         $ancestor = if ($parentPath) { Get-Item -LiteralPath $parentPath.FullName -Force } else { $null }
+    }
+    if ($GenerateSboms) {
+        $sbomDirectoryPath = "$reportPath.sboms"
+        if (Test-Path -LiteralPath $sbomDirectoryPath) { throw "Refusing to overwrite SBOM directory: $sbomDirectoryPath" }
+        if ($sbomDirectoryPath.StartsWith($repoPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'SBOM output directory must be outside the repository.'
+        }
     }
 }
 $terraformRoot = Join-Path $repoRoot 'terraform\aws\01-persistent'
@@ -536,12 +557,20 @@ $registry = "$ExpectedAccountId.dkr.ecr.$Region.amazonaws.com"
 $repositoryPrefix = "$registry/quantumshield"
 if ($Publish) {
     $buildNonce = [guid]::NewGuid().ToString('N').Substring(0, 8)
-    $revision = (& git rev-parse --short=12 HEAD).Trim()
-    if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-f]{7,12}$') { throw 'Could not determine the current Git revision.' }
+    $sourceCommit = (& git -C $repoRoot rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or $sourceCommit -notmatch '^[0-9a-f]{40}$') { throw 'Could not determine the full source Git commit.' }
+    $revision = $sourceCommit.Substring(0, 12)
     $tag = 'qs-' + (Get-Date).ToUniversalTime().ToString('yyyyMMddHHmmss') + "-$revision-$buildNonce"
 } else {
     if ($ExistingTag -notmatch '^qs-\d{14}-[0-9a-f]{7,12}-[0-9a-f]{8}$') { throw 'ExistingTag must be a release tag emitted by this publisher.' }
     $tag = $ExistingTag
+    $tagRevision = [regex]::Match($tag, '^qs-\d{14}-([0-9a-f]{7,12})-[0-9a-f]{8}$').Groups[1].Value
+    $resolvedCommit = & git -C $repoRoot rev-parse "$tagRevision^{commit}" 2>&1
+    if ($LASTEXITCODE -ne 0 -or ([string]$resolvedCommit).Trim() -notmatch '^[0-9a-f]{40}$' -or
+        -not ([string]$resolvedCommit).Trim().StartsWith($tagRevision)) {
+        throw 'Could not resolve the publisher tag source commit locally; fetch the exact source commit before generating a signed release.'
+    }
+    $sourceCommit = ([string]$resolvedCommit).Trim()
 }
 Write-Host "ECR release tag: $tag"
 
@@ -825,7 +854,7 @@ if ($Publish) {
 $scanTargets = @{}
 $verifiedSources = [ordered]@{ argocd = $argocdSourceDigestImage }
 foreach ($name in $kyvernoVerifiedSources.Keys) { $verifiedSources[$name] = $kyvernoVerifiedSources[$name] }
-$result = [ordered]@{ account = $ExpectedAccountId; region = $Region; tag = $tag; images = [ordered]@{}; scanDigests = [ordered]@{}; findings = [ordered]@{}; sources = $verifiedSources }
+$result = [ordered]@{ account = $ExpectedAccountId; region = $Region; tag = $tag; sourceCommit = $sourceCommit; sourceTreeClean = [bool]$Publish; images = [ordered]@{}; scanDigests = [ordered]@{}; findings = [ordered]@{}; sboms = [ordered]@{}; sources = $verifiedSources }
 foreach ($name in $allRepositories.Keys) {
     $repositoryName = "quantumshield/$name"
     $image = (& aws ecr describe-images --region $Region --repository-name $repositoryName --image-ids "imageTag=$tag" --output json | ConvertFrom-Json)
@@ -900,6 +929,44 @@ while ($completedScans.Count -lt $scanTargets.Count) {
             throw "Timed out waiting for ECR scans to complete: $pending. Resume without rebuilding using -ExistingTag $tag -ExpectedAccountId $ExpectedAccountId -Region $Region."
         }
         Start-Sleep -Seconds 15
+    }
+}
+
+if ($GenerateSboms) {
+    New-Item -ItemType Directory -Path $sbomDirectoryPath | Out-Null
+    foreach ($name in $scanTargets.Keys) {
+        $safeName = $name.Replace('/', '__')
+        $fileName = "$safeName.cdx.json"
+        $outputPathInContainer = "/reports/$fileName"
+        $imageReference = [string]$result.images[$name]
+        $dockerArguments = @(
+            'run', '--rm',
+            '--mount', "type=bind,source=$dockerConfigDirectory,target=/root/.docker,readonly",
+            '--mount', "type=bind,source=$sbomDirectoryPath,target=/reports",
+            $trivyImage, 'image', '--format', 'cyclonedx', '--output', $outputPathInContainer, $imageReference
+        )
+        $activeErrorPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $trivyOutput = & docker @dockerArguments 2>&1
+            $trivyExitCode = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $activeErrorPreference }
+        if ($trivyExitCode -ne 0) {
+            throw "Trivy could not generate a CycloneDX SBOM for $name (exit $trivyExitCode)."
+        }
+        $sbomPath = Join-Path $sbomDirectoryPath $fileName
+        if (!(Test-Path -LiteralPath $sbomPath -PathType Leaf)) { throw "Trivy did not write the SBOM for $name." }
+        $sbomBytes = [IO.File]::ReadAllBytes($sbomPath)
+        if ($sbomBytes.Length -lt 2 -or $sbomBytes.Length -gt 5MB) { throw "Trivy SBOM size is invalid for $name." }
+        try { $sbomDocument = [Text.Encoding]::UTF8.GetString($sbomBytes) | ConvertFrom-Json }
+        catch { throw "Trivy returned invalid CycloneDX JSON for $name." }
+        if ($sbomDocument.bomFormat -cne 'CycloneDX' -or $sbomDocument.components -isnot [array]) {
+            throw "Trivy output is not a CycloneDX SBOM for $name."
+        }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $sbomHash = [BitConverter]::ToString($sha.ComputeHash($sbomBytes)).Replace('-', '').ToLowerInvariant() }
+        finally { $sha.Dispose() }
+        $result.sboms[$name] = [ordered]@{ file = $fileName; sha256 = $sbomHash }
     }
 }
 

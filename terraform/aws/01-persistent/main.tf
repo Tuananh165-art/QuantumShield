@@ -41,6 +41,25 @@ resource "aws_kms_key" "evidence" {
   }
 }
 
+# ML-DSA release signatures are kept separate from the symmetric S3 evidence
+# encryption key. KMS never exports this signing key's private material.
+resource "aws_kms_key" "release_signing" {
+  description              = "ML-DSA-65 release attestation signing key for ${var.name}"
+  customer_master_key_spec = "ML_DSA_65"
+  key_usage                = "SIGN_VERIFY"
+  multi_region             = false
+  deletion_window_in_days  = 30
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_kms_alias" "release_signing" {
+  name          = "alias/${var.name}/release-signing"
+  target_key_id = aws_kms_key.release_signing.key_id
+}
+
 resource "aws_s3_bucket" "evidence" {
   bucket              = var.bucket_name
   object_lock_enabled = true
@@ -149,6 +168,48 @@ resource "aws_iam_role_policy" "github_inspect" {
       Action   = ["s3:GetBucketVersioning", "s3:GetBucketObjectLockConfiguration", "s3:GetEncryptionConfiguration"]
       Resource = aws_s3_bucket.evidence.arn
     }]
+  })
+}
+
+# A short-lived operator role limits the local release signer to one operation
+# on this key. It trusts only the managed project role used by `aws login`.
+data "aws_caller_identity" "current" {}
+
+resource "aws_iam_role" "release_signer" {
+  name = "${var.name}-release-signer"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root" }
+      Condition = { ArnEquals = {
+        "aws:PrincipalArn" = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/AccountFullAccessRole"
+      } }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "release_signer" {
+  name = "sign-quantumshield-release-attestations"
+  role = aws_iam_role.release_signer.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["kms:Sign"]
+        Resource = aws_kms_key.release_signing.arn
+        Condition = { StringEquals = {
+          "kms:SigningAlgorithm" = "ML_DSA_SHAKE_256"
+        } }
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["kms:DescribeKey", "kms:GetPublicKey"]
+        Resource = aws_kms_key.release_signing.arn
+      },
+    ]
   })
 }
 

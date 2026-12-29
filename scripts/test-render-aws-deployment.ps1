@@ -5,7 +5,7 @@ $projectRoot = Join-Path $temporaryRoot 'source'
 $outputParent = Join-Path $temporaryRoot 'output'
 $reportPath = Join-Path $temporaryRoot 'publisher-report.json'
 $account = '123456789012'
-$region = 'us-east-1'
+$region = 'ap-southeast-2'
 $tag = 'qs-20261212203233-1234567-12345678'
 $names = @(
     'ai-agent-orchestrator', 'argocd', 'cartservice', 'checkoutservice', 'cloudflared', 'currencyservice', 'pqc-nginx',
@@ -87,7 +87,41 @@ try {
         New-Item -ItemType Directory -Path $destination -Force | Out-Null
         if ($relative -ceq 'scripts') {
             Copy-Item -LiteralPath (Join-Path $sourceRoot 'scripts/render-aws-deployment.ps1') -Destination $destination
+            $templateDirectory = Join-Path $destination 'templates'
+            New-Item -ItemType Directory -Path $templateDirectory -Force | Out-Null
+            Copy-Item -LiteralPath (Join-Path $sourceRoot 'scripts/templates/github-mcp-egress-proxy.yaml') `
+                -Destination $templateDirectory
         }
+    }
+
+    $cacheFixtureDirectory = Join-Path $projectRoot 'kustomize/components/__pycache__'
+    New-Item -ItemType Directory -Path $cacheFixtureDirectory -Force | Out-Null
+    [IO.File]::WriteAllBytes((Join-Path $cacheFixtureDirectory 'renderer-fixture.pyc'), [byte[]]@(0, 1, 2, 3))
+    $pytestCacheFixtureDirectory = Join-Path $projectRoot 'kustomize/security/monitoring/.pytest_cache/v/cache'
+    New-Item -ItemType Directory -Path $pytestCacheFixtureDirectory -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $pytestCacheFixtureDirectory 'nodeids'), 'renderer-fixture')
+
+    $fixtureAwsKustomization = Join-Path $projectRoot 'kustomize/overlays/aws/kustomization.yaml'
+    $fixtureCloudflareKustomization = Join-Path $projectRoot 'kustomize/overlays/aws-cloudflare/kustomization.yaml'
+    foreach ($entry in @(
+        @{ Path = $fixtureAwsKustomization; Names = @(
+            'cartservice', 'checkoutservice', 'currencyservice', 'emailservice', 'frontend', 'paymentservice',
+            'productcatalogservice', 'recommendationservice', 'redis', 'shippingservice',
+            'ai-agent-orchestrator', 'pqc-nginx', 'grafana', 'prometheus'
+        ) },
+        @{ Path = $fixtureCloudflareKustomization; Names = @('cloudflared') }
+    )) {
+        $sourceText = [IO.File]::ReadAllText($entry.Path)
+        $newline = if ($sourceText.Contains("`r`n")) { "`r`n" } else { "`n" }
+        foreach ($imageName in $entry.Names) {
+            $escapedName = [regex]::Escape($imageName)
+            $pattern = "(?m)^    newName: [^`r`n]+/quantumshield/$escapedName\r?\n    digest: sha256:[0-9a-f]{64}$"
+            $mapping = [regex]::Matches($sourceText, $pattern)
+            if ($mapping.Count -ne 1) { throw "Could not prepare the renderer fixture image '$imageName'." }
+            $replacement = "    newName: replace-with-ecr-registry.invalid/quantumshield/$imageName$newline    digest: sha256:$('0' * 64)"
+            $sourceText = $sourceText.Replace($mapping[0].Value, $replacement)
+        }
+        [IO.File]::WriteAllText($entry.Path, $sourceText, [Text.UTF8Encoding]::new($false))
     }
 
     $images = [ordered]@{}
@@ -115,6 +149,16 @@ try {
     if (!(Test-Path -LiteralPath (Join-Path $successOutput 'kustomize/overlays/aws/kustomization.yaml'))) {
         throw 'Renderer fixture did not produce the AWS workload overlay.'
     }
+    $generatedPythonArtifacts = @(
+        Get-ChildItem -LiteralPath $successOutput -Recurse -Force |
+            Where-Object {
+                $_.Name -in @('__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache') -or
+                (!$_.PSIsContainer -and $_.Extension -in @('.pyc', '.pyo'))
+            }
+    )
+    if ($generatedPythonArtifacts.Count) {
+        throw 'Renderer output contains Python bytecode or test cache artifacts.'
+    }
     $generated = Get-ChildItem -LiteralPath $successOutput -Recurse -File |
         Where-Object { $_.Extension -in @('.yaml', '.yml') } |
         ForEach-Object { [IO.File]::ReadAllText($_.FullName) }
@@ -123,7 +167,7 @@ try {
     }
     if (($generated -join "`n") -notmatch 'http://10[.]42[.]0[.]25:3128' -or
         ($generated -join "`n") -notmatch '10[.]42[.]0[.]25/32') {
-        throw 'Renderer fixture did not bind Argo CD repo-server and its NetworkPolicy to the GitHub proxy IP.'
+        throw 'Renderer fixture did not bind Argo CD and GitHub MCP proxy configuration to the Terraform proxy IP.'
     }
     $kubectl = Get-Command kubectl -ErrorAction Stop
     $renderedManifest = @(& $kubectl.Source kustomize (Join-Path $successOutput 'kustomize/overlays/aws') 2>&1)
@@ -131,6 +175,16 @@ try {
         throw 'Renderer fixture did not bind the PQC gateway to its verified ECR digest.'
     }
     if ($LASTEXITCODE -ne 0 -or !$renderedManifest.Count) { throw 'Generated AWS overlay did not render with kubectl kustomize.' }
+    $renderedText = $renderedManifest -join "`n"
+    if ($renderedText -notmatch 'name: github-mcp-egress-proxy' -or
+        $renderedText -notmatch 'app: github-mcp' -or
+        $renderedText -notmatch 'cidr: 10[.]42[.]0[.]25/32' -or
+        $renderedText -notmatch 'port: 3128') {
+        throw 'Renderer fixture did not render the GitHub MCP proxy-only egress policy.'
+    }
+    if ($renderedText -match 'github-mcp-egress-proxy[\s\S]{0,1400}0[.]0[.]0[.]0/0') {
+        throw 'GitHub MCP proxy policy unexpectedly permits world egress.'
+    }
 
     $awsKustomization = Join-Path $projectRoot 'kustomize/overlays/aws/kustomization.yaml'
     $sourceText = [IO.File]::ReadAllText($awsKustomization)

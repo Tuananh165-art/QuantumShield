@@ -5,14 +5,16 @@ param(
     [string] $CaFile,
     [string] $DockerImage,
     [switch] $SelfTest,
-    [switch] $ReturnEvidence
+    [switch] $ReturnEvidence,
+    [switch] $AllowEphemeralLoopbackPort
 )
 
 $ErrorActionPreference = 'Stop'
 
-function Assert-LoopbackEndpoint([string] $Address, [int] $EndpointPort) {
-    if ($Address -cnotin @('localhost', '127.0.0.1', '[::1]') -or $EndpointPort -ne 8443) {
-        throw 'PQC handshake probe only connects to the local port-forward on port 8443.'
+function Assert-LoopbackEndpoint([string] $Address, [int] $EndpointPort, [bool] $AllowEphemeral = $false) {
+    $portAllowed = $EndpointPort -eq 8443 -or ($AllowEphemeral -and $EndpointPort -ge 49152 -and $EndpointPort -le 65535)
+    if ($Address -cnotin @('localhost', '127.0.0.1', '[::1]') -or !$portAllowed) {
+        throw 'PQC handshake probe only connects to loopback port 8443 or an explicitly allowed ephemeral loopback port.'
     }
 }
 
@@ -37,9 +39,16 @@ function Test-HybridGroupAvailable([string] $Groups) {
 
 if ($SelfTest) {
     Assert-LoopbackEndpoint 'localhost' 8443
+    Assert-LoopbackEndpoint '127.0.0.1' 53123 $true
     $remoteRejected = $false
     try { Assert-LoopbackEndpoint 'example.com' 8443 } catch { $remoteRejected = $true }
     if (!$remoteRejected) { throw 'Self-test allowed a remote target.' }
+    $unexpectedPortRejected = $false
+    try { Assert-LoopbackEndpoint '127.0.0.1' 53123 } catch { $unexpectedPortRejected = $true }
+    if (!$unexpectedPortRejected) { throw 'Self-test allowed an ephemeral port without the explicit switch.' }
+    $outOfRangePortRejected = $false
+    try { Assert-LoopbackEndpoint '127.0.0.1' 49151 $true } catch { $outOfRangePortRejected = $true }
+    if (!$outOfRangePortRejected) { throw 'Self-test allowed an out-of-range ephemeral port.' }
     Assert-HybridHandshake 0 "Verification: OK`nNegotiated TLS1.3 group: X25519MLKEM768"
     $hybridRejected = $false
     try { Assert-HybridHandshake 0 "Verification: OK`nNegotiated TLS1.3 group: X25519" } catch { $hybridRejected = $true }
@@ -62,7 +71,7 @@ if ($SelfTest) {
     return
 }
 
-Assert-LoopbackEndpoint $Server $Port
+Assert-LoopbackEndpoint $Server $Port ([bool]$AllowEphemeralLoopbackPort)
 if ([string]::IsNullOrWhiteSpace($CaFile) -or !(Test-Path -LiteralPath $CaFile -PathType Leaf)) {
     throw 'A local CA certificate file is required to verify the PQC endpoint certificate.'
 }
@@ -91,31 +100,36 @@ if (!$openssl) {
 }
 
 function Invoke-QsOpenSsl([string[]] $Arguments) {
-    if ($script:ClientImageId) {
-        $caPath = '/run/qshield-ca.crt'
-        $mount = "type=bind,source=$CaFile,target=$caPath,readonly"
-        $dockerArguments = @(
-            'run', '--rm', '--network', 'bridge', '--add-host', 'host.docker.internal:host-gateway',
-            '--read-only', '--pids-limit', '64', '--cpus', '1', '--memory', '128m',
-            '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-            '--tmpfs', '/tmp:rw,nosuid,nodev,uid=101,gid=101,mode=0700,size=16m',
-            '--mount', $mount, '--user', '101:101', $script:ClientImageId, 'openssl'
-        )
-        $mappedArguments = @($Arguments | ForEach-Object {
-            if ($_ -ceq ('127.0.0.1:' + $Port)) { 'host.docker.internal:' + $Port }
-            elseif ($_ -ceq $CaFile) { $caPath }
-            else { $_ }
-        })
-        $allArguments = $dockerArguments + $mappedArguments
-        $oldPreference = $ErrorActionPreference
+    $oldPreference = $ErrorActionPreference
+    try {
+        # Windows PowerShell 5.1 turns native stderr into a terminating
+        # NativeCommandError when the caller uses $ErrorActionPreference=Stop.
+        # OpenSSL writes normal connection diagnostics to stderr, including for
+        # successful handshakes, so capture both streams and inspect its exit code.
         $ErrorActionPreference = 'Continue'
-        try {
+        if ($script:ClientImageId) {
+            $caPath = '/run/qshield-ca.crt'
+            $mount = "type=bind,source=$CaFile,target=$caPath,readonly"
+            $dockerArguments = @(
+                'run', '--rm', '--network', 'bridge', '--add-host', 'host.docker.internal:host-gateway',
+                '--read-only', '--pids-limit', '64', '--cpus', '1', '--memory', '128m',
+                '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+                '--tmpfs', '/tmp:rw,nosuid,nodev,uid=101,gid=101,mode=0700,size=16m',
+                '--mount', $mount, '--user', '101:101', $script:ClientImageId, 'openssl'
+            )
+            $mappedArguments = @($Arguments | ForEach-Object {
+                if ($_ -ceq ('127.0.0.1:' + $Port)) { 'host.docker.internal:' + $Port }
+                elseif ($_ -ceq $CaFile) { $caPath }
+                else { $_ }
+            })
+            $allArguments = $dockerArguments + $mappedArguments
             $output = @(& $script:Docker.Source @allArguments 2>&1)
-            $exitCode = $LASTEXITCODE
-        } finally { $ErrorActionPreference = $oldPreference }
-    } else {
-        $output = @(& $script:OpenSsl.Source @Arguments 2>&1)
+        } else {
+            $output = @(& $script:OpenSsl.Source @Arguments 2>&1)
+        }
         $exitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $oldPreference
     }
     return [pscustomobject]@{ ExitCode = $exitCode; Output = ($output -join "`n") }
 }

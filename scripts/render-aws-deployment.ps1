@@ -62,13 +62,73 @@ function Set-QsFileLiteral([string] $Path, [string] $Old, [string] $New, [int] $
     [IO.File]::WriteAllText($Path, $content, [Text.UTF8Encoding]::new($false))
 }
 
-function Set-QsImageDigest([string] $Path, [string] $Name, [string] $Repository, [string] $Digest) {
+function Set-QsFileLiteralOrPattern(
+    [string] $Path,
+    [string] $Placeholder,
+    [string] $New,
+    [string] $CurrentValuePattern,
+    [int] $ExpectedCount
+) {
+    $content = [IO.File]::ReadAllText($Path)
+    $placeholderCount = [regex]::Matches($content, [regex]::Escape($Placeholder)).Count
+    if ($placeholderCount -eq $ExpectedCount) {
+        $content = $content.Replace($Placeholder, $New)
+    } elseif ($placeholderCount -ne 0) {
+        throw "Expected $ExpectedCount deployment placeholder(s) '$Placeholder'; found $placeholderCount."
+    } else {
+        $matches = [regex]::Matches($content, $CurrentValuePattern)
+        if ($matches.Count -ne $ExpectedCount) {
+            throw "Expected $ExpectedCount validated current value(s) for '$Placeholder'; found $($matches.Count)."
+        }
+        for ($index = $matches.Count - 1; $index -ge 0; $index--) {
+            $match = $matches[$index]
+            $content = $content.Substring(0, $match.Index) + $New + $content.Substring($match.Index + $match.Length)
+        }
+    }
+    [IO.File]::WriteAllText($Path, $content, [Text.UTF8Encoding]::new($false))
+}
+
+function Set-QsImageDigest(
+    [string] $Path,
+    [string] $Name,
+    [string] $Repository,
+    [string] $Digest,
+    [string] $AccountId,
+    [string] $Region
+) {
     $content = [IO.File]::ReadAllText($Path)
     $newline = if ($content.Contains("`r`n")) { "`r`n" } else { "`n" }
-    $old = "newName: replace-with-ecr-registry.invalid/quantumshield/$Name$newline    digest: sha256:$('0' * 64)"
-    $new = "newName: $Repository$newline    digest: $Digest"
+    $escapedName = [regex]::Escape($Name)
+    $placeholderRepository = "replace-with-ecr-registry.invalid/quantumshield/$escapedName"
+    $expectedRepository = [regex]::Escape("$AccountId.dkr.ecr.$Region.amazonaws.com/quantumshield/$Name")
+    $pattern = "(?m)^    newName: (?<repository>$placeholderRepository|$expectedRepository)\r?\n    digest: (?<digest>sha256:[0-9a-f]{64})$"
+    $matches = [regex]::Matches($content, $pattern)
+    if ($matches.Count -ne 1) { throw "Expected one image mapping for '$Name'; found $($matches.Count)." }
+    $match = $matches[0]
+    $old = $match.Value
+    $new = "    newName: $Repository$newline    digest: $Digest"
     $content = Replace-QsLiteral $content $old $new 1
     [IO.File]::WriteAllText($Path, $content, [Text.UTF8Encoding]::new($false))
+}
+
+function Remove-QsGeneratedPythonArtifacts([string] $Path) {
+    $cacheDirectoryNames = @('__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache')
+    $cacheDirectories = @(
+        Get-ChildItem -LiteralPath $Path -Directory -Force -Recurse |
+            Where-Object { $_.Name -in $cacheDirectoryNames } |
+            Sort-Object { $_.FullName.Length } -Descending
+    )
+    foreach ($directory in $cacheDirectories) {
+        Remove-Item -LiteralPath $directory.FullName -Recurse -Force -ErrorAction Stop
+    }
+
+    $bytecodeFiles = @(
+        Get-ChildItem -LiteralPath $Path -File -Force -Recurse |
+            Where-Object { $_.Extension -in @('.pyc', '.pyo') }
+    )
+    foreach ($file in $bytecodeFiles) {
+        Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop
+    }
 }
 
 function Get-QsImageReference([object] $Report, [string] $Name, [string] $AccountId, [string] $Region) {
@@ -229,6 +289,7 @@ foreach ($relative in $copyPaths) {
     if (!(Test-Path -LiteralPath $destinationParent -PathType Container)) { New-Item -ItemType Directory -Path $destinationParent -Force | Out-Null }
     Copy-Item -LiteralPath $source -Destination $destination -Recurse
 }
+Remove-QsGeneratedPythonArtifacts $stagePath
 
 $awsKustomization = Join-Path $stagePath 'kustomize/overlays/aws/kustomization.yaml'
 $cloudflareKustomization = Join-Path $stagePath 'kustomize/overlays/aws-cloudflare/kustomization.yaml'
@@ -239,42 +300,76 @@ $awsImages = @(
 )
 foreach ($name in $awsImages) {
     $image = Get-QsImageReference $report $name $ExpectedAccountId $region
-    Set-QsImageDigest $awsKustomization $name $image.Repository $image.Digest
+    Set-QsImageDigest $awsKustomization $name $image.Repository $image.Digest $ExpectedAccountId $region
 }
 $cloudflared = Get-QsImageReference $report 'cloudflared' $ExpectedAccountId $region
-Set-QsImageDigest $cloudflareKustomization 'cloudflared' $cloudflared.Repository $cloudflared.Digest
+Set-QsImageDigest $cloudflareKustomization 'cloudflared' $cloudflared.Repository $cloudflared.Digest $ExpectedAccountId $region
 
-Set-QsFileLiteral $awsKustomization 'replace-with-forensics-irsa-role-arn' $forensicsRole 1
-Set-QsFileLiteral $awsKustomization 'replace-with-foundation-region' $region 1
-Set-QsFileLiteral $awsKustomization 'replace-with-foundation-retention-days' $retentionDays 1
-Set-QsFileLiteral $awsKustomization 'replace-with-evidence-bucket-name' $evidenceBucket 1
-Set-QsFileLiteral $awsKustomization 'replace-with-evidence-kms-key-arn' $kmsKeyArn 1
-Set-QsFileLiteral $awsKustomization 'replace-with-eks-cluster-name' $clusterName 4
+Set-QsFileLiteralOrPattern $awsKustomization 'replace-with-forensics-irsa-role-arn' $forensicsRole `
+    '(?<=eks\.amazonaws\.com/role-arn: )arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+' 1
+Set-QsFileLiteralOrPattern $awsKustomization 'replace-with-foundation-region' $region `
+    '(?<=name: AWS_REGION, value: )[a-z]{2}(?:-[a-z0-9]+)+-[0-9]' 1
+Set-QsFileLiteralOrPattern $awsKustomization 'replace-with-foundation-retention-days' $retentionDays `
+    '(?<=name: QS_EVIDENCE_RETENTION_DAYS, value: ")[1-9][0-9]{0,4}(?=")' 1
+Set-QsFileLiteralOrPattern $awsKustomization 'replace-with-evidence-bucket-name' $evidenceBucket `
+    '(?<=name: QS_S3_BUCKET, value: )[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]' 1
+Set-QsFileLiteralOrPattern $awsKustomization 'replace-with-evidence-kms-key-arn' $kmsKeyArn `
+    '(?<=name: QS_S3_KMS_KEY_ARN, value: )arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[a-f0-9-]{36}' 1
+Set-QsFileLiteralOrPattern $awsKustomization 'replace-with-eks-cluster-name' $clusterName `
+    '(?<=name: QS_CLUSTER_ID, value: )[a-z][a-z0-9-]{1,98}' 4
+Set-QsFileLiteral $awsKustomization 'REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP' $githubProxyIp 1
+
+$githubProxyPolicyTemplate = Join-Path $repoRoot 'scripts/templates/github-mcp-egress-proxy.yaml'
+if (!(Test-Path -LiteralPath $githubProxyPolicyTemplate -PathType Leaf)) {
+    throw 'GitHub MCP egress policy template is missing.'
+}
+$githubProxyPolicy = [IO.File]::ReadAllText($githubProxyPolicyTemplate)
+$githubProxyPolicy = Replace-QsLiteral $githubProxyPolicy 'REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP' $githubProxyIp 1
+$githubProxyPolicyPath = Join-Path (Split-Path -Parent $awsKustomization) 'github-mcp-egress-proxy.yaml'
+if (Test-Path -LiteralPath $githubProxyPolicyPath) {
+    throw 'Rendered GitHub MCP egress policy path already exists.'
+}
+[IO.File]::WriteAllText($githubProxyPolicyPath, $githubProxyPolicy, [Text.UTF8Encoding]::new($false))
+$resourceMarker = '  - ebs-csi-node-egress.yaml'
+$resourceReplacement = $resourceMarker + [Environment]::NewLine + '  - github-mcp-egress-proxy.yaml'
+Set-QsFileLiteral $awsKustomization $resourceMarker $resourceReplacement 1
 
 $repositoryUrl = "https://github.com/$GitRepository.git"
 foreach ($path in @('argocd/app-of-apps.yaml', 'argocd/apps/quantumshield-policies.yaml', 'argocd/apps/quantumshield-aws.yaml')) {
     $file = Join-Path $stagePath $path
-    Set-QsFileLiteral $file 'https://github.com/REPLACE_WITH_OWNER/REPLACE_WITH_REPOSITORY.git' $repositoryUrl 1
-    Set-QsFileLiteral $file 'targetRevision: main' "targetRevision: $TargetRevision" 1
+    Set-QsFileLiteralOrPattern $file 'https://github.com/REPLACE_WITH_OWNER/REPLACE_WITH_REPOSITORY.git' $repositoryUrl `
+        '(?<=repoURL: )https://github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+[.]git' 1
+    Set-QsFileLiteralOrPattern $file 'targetRevision: main' "targetRevision: $TargetRevision" `
+        '(?m)^targetRevision: [A-Za-z0-9._/-]{1,128}' 1
 }
 
 $kyvernoApp = Join-Path $stagePath 'argocd/apps/kyverno.yaml'
-Set-QsFileLiteral $kyvernoApp 'REPLACE_WITH_ECR_CHART_REPOSITORY' $chartRepositoryBase 1
-Set-QsFileLiteral $kyvernoApp 'REPLACE_WITH_ECR_REGISTRY/quantumshield' $chartRepositoryBase 1
+Set-QsFileLiteralOrPattern $kyvernoApp 'REPLACE_WITH_ECR_CHART_REPOSITORY' $chartRepositoryBase `
+    '(?<=repoURL: )[0-9]{12}[.]dkr[.]ecr[.][a-z0-9-]+[.]amazonaws[.]com/quantumshield' 1
+Set-QsFileLiteralOrPattern $kyvernoApp 'REPLACE_WITH_ECR_REGISTRY/quantumshield' $chartRepositoryBase `
+    '(?<=registry: )[0-9]{12}[.]dkr[.]ecr[.][a-z0-9-]+[.]amazonaws[.]com/quantumshield' 1
 $helmValues = Join-Path $stagePath 'argocd/bootstrap/helm-values.yaml'
 $argocdImage = Get-QsImageReference $report 'argocd' $ExpectedAccountId $region
 $redisImage = Get-QsImageReference $report 'redis' $ExpectedAccountId $region
-Set-QsFileLiteral $helmValues 'REPLACE_WITH_PRIVATE_ECR_ARGOCD_IMAGE_REPOSITORY' $argocdImage.Repository 1
-Set-QsFileLiteral $helmValues 'REPLACE_WITH_PRIVATE_ECR_REDIS_IMAGE_REPOSITORY' $redisImage.Repository 1
-Set-QsFileLiteral $helmValues 'REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP' $githubProxyIp 2
+Set-QsFileLiteralOrPattern $helmValues 'REPLACE_WITH_PRIVATE_ECR_ARGOCD_IMAGE_REPOSITORY' $argocdImage.Repository `
+    '(?<=repository: )[0-9]{12}[.]dkr[.]ecr[.][a-z0-9-]+[.]amazonaws[.]com/quantumshield/argocd' 1
+Set-QsFileLiteralOrPattern $helmValues 'REPLACE_WITH_PRIVATE_ECR_REDIS_IMAGE_REPOSITORY' $redisImage.Repository `
+    '(?<=repository: )[0-9]{12}[.]dkr[.]ecr[.][a-z0-9-]+[.]amazonaws[.]com/quantumshield/redis' 1
+Set-QsFileLiteralOrPattern $helmValues 'REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP' $githubProxyIp `
+    '(?<=value: http://)[0-9.]+(?=:3128)' 2
 $argocdEgress = Join-Path $stagePath 'argocd/apps/01-argocd-egress.yaml'
-Set-QsFileLiteral $argocdEgress 'REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP' $githubProxyIp 1
+Set-QsFileLiteralOrPattern $argocdEgress 'REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP' "$githubProxyIp/32" `
+    '(?<=cidr: )[0-9.]+/32' 1
 
 $credentials = Join-Path $stagePath 'argocd/bootstrap/kyverno-ecr-credentials.yaml'
 $orchestratorImage = Get-QsImageReference $report 'ai-agent-orchestrator' $ExpectedAccountId $region
-Set-QsFileLiteral $credentials 'REPLACE_WITH_ARGOCD_ECR_ROLE_ARN' $argocdRole 1
-Set-QsFileLiteral $credentials 'REPLACE_WITH_ECR_CHART_REPOSITORY' $chartRepositoryBase 1
-Set-QsFileLiteral $credentials 'REPLACE_WITH_ORCHESTRATOR_IMAGE' "$($orchestratorImage.Repository)@$($orchestratorImage.Digest)" 1
+Set-QsFileLiteralOrPattern $credentials 'REPLACE_WITH_ARGOCD_ECR_ROLE_ARN' $argocdRole `
+    '(?<=role-arn: )arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+' 1
+Set-QsFileLiteralOrPattern $credentials 'REPLACE_WITH_ECR_CHART_REPOSITORY' $chartRepositoryBase `
+    '(?<=url: )[0-9]{12}[.]dkr[.]ecr[.][a-z0-9-]+[.]amazonaws[.]com/quantumshield' 1
+Set-QsFileLiteralOrPattern $credentials 'REPLACE_WITH_ORCHESTRATOR_IMAGE' `
+    "$($orchestratorImage.Repository)@$($orchestratorImage.Digest)" `
+    '(?<=image: )[0-9]{12}[.]dkr[.]ecr[.][a-z0-9-]+[.]amazonaws[.]com/quantumshield/ai-agent-orchestrator@sha256:[0-9a-f]{64}' 1
 Set-QsFileLiteral $credentials 'REPLACE_WITH_AWS_REGION' $region 1
 Set-QsFileLiteral $credentials 'REPLACE_WITH_AWS_ACCOUNT_ID' $ExpectedAccountId 1
 

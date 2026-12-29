@@ -10,6 +10,20 @@ try { & $publisher -Region '' -ExpectedAccountId '310649434686' | Out-Null } cat
 }
 if (!$regionRejected) { throw 'ECR publisher must reject an absent Region before contacting AWS.' }
 $publisherSource = Get-Content -LiteralPath $publisher -Raw
+if (!$publisherSource.Contains('function Assert-QsCleanSourceWorkingTree([string]$RepositoryRoot)') -or
+    !$publisherSource.Contains('status --porcelain=v1 --untracked-files=all') -or
+    !$publisherSource.Contains('AWS ECR publish requires a clean source working tree; no release images were built.') -or
+    !$publisherSource.Contains('if ($Publish) { Assert-QsCleanSourceWorkingTree -RepositoryRoot $repoRoot }') -or
+    !$publisherSource.Contains('sourceTreeClean = [bool]$Publish')) {
+    throw 'AWS ECR publish must reject dirty source trees before building and record the source-tree cleanliness in the release report.'
+}
+$cleanSourceGateIndex = $publisherSource.IndexOf('if ($Publish) { Assert-QsCleanSourceWorkingTree -RepositoryRoot $repoRoot }')
+$terraformStateReadIndex = $publisherSource.IndexOf('$microservicesJson = & terraform')
+$awsIdentityReadIndex = $publisherSource.IndexOf('$caller = (& aws sts get-caller-identity')
+if ($cleanSourceGateIndex -lt 0 -or $terraformStateReadIndex -le $cleanSourceGateIndex -or
+    $awsIdentityReadIndex -le $cleanSourceGateIndex) {
+    throw 'Dirty source must be rejected before reading AWS/Terraform state for a publish.'
+}
 $runtimeAlpineDockerfiles = @(
     '..\src\currencyservice\Dockerfile',
     '..\src\grafana\Dockerfile',
