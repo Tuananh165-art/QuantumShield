@@ -200,7 +200,32 @@ try {
     if (!$failure -or (Test-Path -LiteralPath $failedOutput)) { throw 'Expected the broken placeholder fixture to fail before publishing output.' }
     $leftoverStages = @(Get-ChildItem -LiteralPath $outputParent -Directory -Filter 'failed-render.stage-*' -ErrorAction SilentlyContinue)
     if ($leftoverStages.Count) { throw 'Renderer left a partial stage directory after a forced placeholder failure.' }
+
+    # Model a previously rendered GitOps tree as the next render's source. The proxy
+    # IP and generated NetworkPolicy are concrete values at this point, not markers.
+    Copy-Item -LiteralPath (Join-Path $successOutput 'kustomize/overlays/aws/kustomization.yaml') `
+        -Destination $fixtureAwsKustomization -Force
+    Copy-Item -LiteralPath (Join-Path $successOutput 'kustomize/overlays/aws/github-mcp-egress-proxy.yaml') `
+        -Destination (Join-Path $projectRoot 'kustomize/overlays/aws') -Force
+    $rerenderOutput = Join-Path $outputParent 'rerendered-output'
+    & $renderer -PublishReportPath $reportPath -ExpectedAccountId $account -GitRepository 'quantumshield/demo' `
+        -TargetRevision 'main' -OutputPath $rerenderOutput
+    if (-not $?) { throw 'Renderer could not accept its previously rendered proxy configuration as input.' }
+    $rerenderedAws = Join-Path $rerenderOutput 'kustomize/overlays/aws/kustomization.yaml'
+    $rerenderedPolicy = Join-Path $rerenderOutput 'kustomize/overlays/aws/github-mcp-egress-proxy.yaml'
+    if (!(Test-Path -LiteralPath $rerenderedAws) -or !(Test-Path -LiteralPath $rerenderedPolicy)) {
+        throw 'Idempotent render did not preserve both the AWS overlay and GitHub MCP proxy policy.'
+    }
+    $rerenderedAwsText = [IO.File]::ReadAllText($rerenderedAws)
+    $rerenderedPolicyText = [IO.File]::ReadAllText($rerenderedPolicy)
+    if (($rerenderedAwsText + $rerenderedPolicyText) -match 'REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP' -or
+        ([regex]::Matches($rerenderedAwsText, [regex]::Escape('  - github-mcp-egress-proxy.yaml')).Count -ne 1) -or
+        $rerenderedAwsText -notmatch 'digest: sha256:[a-f0-9]{64}' -or
+        $rerenderedPolicyText -notmatch 'cidr: 10[.]42[.]0[.]25/32') {
+        throw 'Idempotent render retained a placeholder, duplicated the policy resource, or lost the generated proxy/image values.'
+    }
     Write-Output 'AWS deployment renderer success, Kustomize render and failure-cleanup fixtures passed.'
+    Write-Output 'AWS deployment renderer idempotent proxy re-render fixture passed.'
 } finally {
     if ($oldAws) { Set-Item Function:\global:aws $oldAws.ScriptBlock } else { Remove-Item Function:\global:aws -ErrorAction SilentlyContinue }
     if ($oldTerraform) { Set-Item Function:\global:terraform $oldTerraform.ScriptBlock } else { Remove-Item Function:\global:terraform -ErrorAction SilentlyContinue }

@@ -317,7 +317,8 @@ Set-QsFileLiteralOrPattern $awsKustomization 'replace-with-evidence-kms-key-arn'
     '(?<=name: QS_S3_KMS_KEY_ARN, value: )arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[a-f0-9-]{36}' 1
 Set-QsFileLiteralOrPattern $awsKustomization 'replace-with-eks-cluster-name' $clusterName `
     '(?<=name: QS_CLUSTER_ID, value: )[a-z][a-z0-9-]{1,98}' 4
-Set-QsFileLiteral $awsKustomization 'REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP' $githubProxyIp 1
+Set-QsFileLiteralOrPattern $awsKustomization 'REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP' $githubProxyIp `
+    '(?<=value: http://)[0-9.]+(?=:3128)' 1
 
 $githubProxyPolicyTemplate = Join-Path $repoRoot 'scripts/templates/github-mcp-egress-proxy.yaml'
 if (!(Test-Path -LiteralPath $githubProxyPolicyTemplate -PathType Leaf)) {
@@ -326,13 +327,22 @@ if (!(Test-Path -LiteralPath $githubProxyPolicyTemplate -PathType Leaf)) {
 $githubProxyPolicy = [IO.File]::ReadAllText($githubProxyPolicyTemplate)
 $githubProxyPolicy = Replace-QsLiteral $githubProxyPolicy 'REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP' $githubProxyIp 1
 $githubProxyPolicyPath = Join-Path (Split-Path -Parent $awsKustomization) 'github-mcp-egress-proxy.yaml'
-if (Test-Path -LiteralPath $githubProxyPolicyPath) {
-    throw 'Rendered GitHub MCP egress policy path already exists.'
+$resolvedProxyPolicy = $githubProxyPolicy.Replace('REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP', "$githubProxyIp/32")
+if (Test-Path -LiteralPath $githubProxyPolicyPath -PathType Leaf) {
+    Set-QsFileLiteralOrPattern $githubProxyPolicyPath 'REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP/32' "$githubProxyIp/32" `
+        '(?<=cidr: )[0-9.]+/32' 1
+} else {
+    [IO.File]::WriteAllText($githubProxyPolicyPath, $resolvedProxyPolicy, [Text.UTF8Encoding]::new($false))
 }
-[IO.File]::WriteAllText($githubProxyPolicyPath, $githubProxyPolicy, [Text.UTF8Encoding]::new($false))
 $resourceMarker = '  - ebs-csi-node-egress.yaml'
 $resourceReplacement = $resourceMarker + [Environment]::NewLine + '  - github-mcp-egress-proxy.yaml'
-Set-QsFileLiteral $awsKustomization $resourceMarker $resourceReplacement 1
+$resourceEntry = '  - github-mcp-egress-proxy.yaml'
+$resourceCount = [regex]::Matches([IO.File]::ReadAllText($awsKustomization), [regex]::Escape($resourceEntry)).Count
+if ($resourceCount -eq 0) {
+    Set-QsFileLiteral $awsKustomization $resourceMarker $resourceReplacement 1
+} elseif ($resourceCount -ne 1) {
+    throw "Expected zero or one GitHub MCP proxy policy resource entry; found $resourceCount."
+}
 
 $repositoryUrl = "https://github.com/$GitRepository.git"
 foreach ($path in @('argocd/app-of-apps.yaml', 'argocd/apps/quantumshield-policies.yaml', 'argocd/apps/quantumshield-aws.yaml')) {
