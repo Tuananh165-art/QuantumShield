@@ -40,13 +40,17 @@ function Assert-QsCniStrictState(
         throw 'aws-node must have one enabled aws-eks-nodeagent network-policy container.'
     }
     $desired = $DaemonSet.status.desiredNumberScheduled
+    # Kubernetes omits zero-valued optional status counters from JSON output.
+    # Treat an absent counter as zero while still rejecting non-zero values.
+    $unavailable = if ($null -eq $DaemonSet.status.numberUnavailable) { 0 } else { [int]$DaemonSet.status.numberUnavailable }
+    $misscheduled = if ($null -eq $DaemonSet.status.numberMisscheduled) { 0 } else { [int]$DaemonSet.status.numberMisscheduled }
     if ($null -eq $desired -or $desired -lt 1 -or
         $DaemonSet.status.observedGeneration -lt $DaemonSet.metadata.generation -or
         $DaemonSet.status.updatedNumberScheduled -ne $desired -or
         $DaemonSet.status.numberReady -ne $desired -or
         $DaemonSet.status.numberAvailable -ne $desired -or
-        $DaemonSet.status.numberUnavailable -ne 0 -or
-        $DaemonSet.status.numberMisscheduled -ne 0) {
+        $unavailable -ne 0 -or
+        $misscheduled -ne 0) {
         throw 'aws-node DaemonSet is not fully updated and Ready on every desired node.'
     }
 }
@@ -86,6 +90,11 @@ if ($SelfTest) {
         }
     }
     Assert-QsCniStrictState $configuration 'v1.21.0-eksbuild.1' $daemonSet
+    [void]$daemonSet.status.PSObject.Properties.Remove('numberUnavailable')
+    [void]$daemonSet.status.PSObject.Properties.Remove('numberMisscheduled')
+    Assert-QsCniStrictState $configuration 'v1.21.0-eksbuild.1' $daemonSet
+    $daemonSet.status | Add-Member -NotePropertyName numberUnavailable -NotePropertyValue 0
+    $daemonSet.status | Add-Member -NotePropertyName numberMisscheduled -NotePropertyValue 0
     $daemonSet.spec.template.spec.containers[0].env[0].value = 'standard'
     Assert-QsCniStrictState $configuration 'v1.21.0-eksbuild.1' $daemonSet $false
     $rejected = $false
