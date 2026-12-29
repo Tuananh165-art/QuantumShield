@@ -93,6 +93,13 @@ class ReleaseAttestationTests(unittest.TestCase):
         self.assertEqual(manifest["gitops_commit"], "b" * 40)
         self.assertEqual(manifest["pqc_probe"]["gitops_commit"], "c" * 40)
 
+    def test_candidate_image_probe_scope_is_accepted_and_signed_into_manifest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            sbom_dir, report, probe = self.fixture(Path(temporary))
+            probe["scope"] = "aws_eks_candidate_image_probe"
+            manifest = build_manifest(report, sbom_dir, probe, "b" * 40)
+        self.assertEqual(manifest["pqc_probe"]["scope"], "aws_eks_candidate_image_probe")
+
     def test_rejects_publisher_report_without_clean_source_proof(self):
         with tempfile.TemporaryDirectory() as temporary:
             sbom_dir, report, probe = self.fixture(Path(temporary))

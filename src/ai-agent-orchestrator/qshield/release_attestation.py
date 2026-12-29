@@ -95,7 +95,10 @@ def validate_manifest(value: Any) -> dict[str, Any]:
         raise ValueError("PQC probe does not match the release-attestation contract")
     if (
         probe["schema"] != "quantumshield.pqc-eks-runtime-evidence.v1"
-        or probe["scope"] != "aws_eks_runtime_operator_probe"
+        or probe["scope"] not in {
+            "aws_eks_runtime_operator_probe",
+            "aws_eks_candidate_image_probe",
+        }
         or probe["status"] != "PASS"
         or probe["hybrid_group"] != "X25519MLKEM768"
         or probe["certificate_chain_verified"] is not True

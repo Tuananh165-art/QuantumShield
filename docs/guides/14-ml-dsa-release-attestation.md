@@ -298,7 +298,9 @@ if (git status --porcelain --untracked-files=all) { throw 'Working tree chưa s�
 
 ## 4. Thu probe PQC runtime trên EKS
 
-Probe này kiểm tra AWS project/Region/EKS endpoint, Argo app Healthy, gateway Pod Ready, image digest, chứng thư public, TLS 1.3 hybrid group và thất bại của X25519-only. Script chỉ đọc trường public certificate; không yêu cầu trường private key.
+Với release mới, dùng `-PublisherReportPath`. Trước khi tạo tài nguyên, script xác minh AWS VPC CNI và `aws-eks-nodeagent` đang thực thi NetworkPolicy ở chế độ `strict`. Sau đó script xác thực publisher report, tạo một NetworkPolicy tạm deny-all cho đúng label candidate, rồi tạo Pod trong namespace `pqc-edge` từ Pod template hiện tại. Pod dùng đúng digest `pqc-nginx` trong report và label riêng để public NodePort Service không chọn nó; probe port-forward trực tiếp tới Pod. Script xác nhận Pod Ready và `imageID` đúng digest trước khi kiểm tra certificate chain, TLS 1.3 hybrid group và từ chối X25519-only. Khi kết thúc, script xóa Pod trước rồi xóa NetworkPolicy. Nếu xóa Pod thất bại, policy deny-all được giữ lại để cô lập Pod còn sót; nếu không xóa được bất kỳ tài nguyên tạm nào, report evidence bị loại bỏ và script trả lỗi. Gateway đang phục vụ không bị đổi image và Argo không được sync.
+
+Probe candidate chứng minh image digest mới chạy được trong EKS với ConfigMap và TLS Secret hiện tại. Probe này không chứng minh đường public NodePort đã phục vụ image mới; sau promotion có thể chạy lại probe không truyền `-PublisherReportPath` để ghi nhận trạng thái gateway đang phục vụ. Script chỉ đọc trường public certificate; không yêu cầu hoặc đọc trường private key.
 
 ```powershell
 $probePath = Join-Path $releaseDir "pqc-eks-runtime-$runId.json"
@@ -308,11 +310,12 @@ $probePath = Join-Path $releaseDir "pqc-eks-runtime-$runId.json"
     -ExpectedProjectId $projectId `
     -Context $ctx `
     -KubeconfigPath $kubeconfig `
+    -PublisherReportPath $publisherReport `
     -ReportPath $probePath
 if (-not $?) { throw 'Probe PQC runtime thất bại; không ký release.' }
 ```
 
-Kiểm tra probe ghi `X25519MLKEM768`, `certificate_chain_verified=true`, `classical_only_rejected=true`, và digest gateway. Nếu gateway digest khác digest `pqc-nginx` trong publisher report, dừng. Không gắn probe từ local/self-test vào manifest production.
+Kiểm tra probe ghi `scope=aws_eks_candidate_image_probe`, `X25519MLKEM768`, `certificate_chain_verified=true`, `classical_only_rejected=true`, và digest đúng với `pqc-nginx` trong publisher report. Trường `gitops_commit` trong probe là revision Argo đã triển khai thành công gần nhất; manifest release riêng rẽ ghim commit GitOps candidate. Không gắn probe từ local/self-test vào manifest production.
 
 ## 5. Build manifest bất biến
 

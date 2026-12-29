@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string] $Context,
     [Parameter(Mandatory)][string] $KubeconfigPath,
     [Parameter(Mandatory)][string] $ReportPath,
+    [string] $PublisherReportPath,
     [string] $ClusterName = 'quantumshield'
 )
 
@@ -13,6 +14,36 @@ $ErrorActionPreference = 'Stop'
 if ($Region -cne 'ap-southeast-2' -or $ExpectedProjectId -cne '310649434686' -or
     $ClusterName -cne 'quantumshield' -or $Context -cne 'quantumshield-eks-quantumshield') {
     throw 'This runtime probe is pinned to the QuantumShield project, selected Region, and EKS cluster.'
+}
+$candidateRelease = -not [string]::IsNullOrWhiteSpace($PublisherReportPath)
+$candidateImageRef = $null
+$candidateDigest = $null
+if ($candidateRelease) {
+    $publisherReportFullPath = (Resolve-Path -LiteralPath $PublisherReportPath -ErrorAction Stop).Path
+    $publisherReportItem = Get-Item -LiteralPath $publisherReportFullPath -Force
+    if (($publisherReportItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw 'Publisher report cannot be a junction or symbolic link.'
+    }
+    try { $publisherReport = [IO.File]::ReadAllText($publisherReportFullPath) | ConvertFrom-Json }
+    catch { throw 'Publisher report is not valid JSON.' }
+    $sourceCommit = [string]$publisherReport.sourceCommit
+    $tagMatch = [regex]::Match([string]$publisherReport.tag, '^qs-\d{14}-([0-9a-f]{7,12})-[0-9a-f]{8}$')
+    if ($publisherReport.account -cne $ExpectedProjectId -or $publisherReport.region -cne $Region -or
+        $publisherReport.sourceTreeClean -ne $true -or $sourceCommit -notmatch '^[0-9a-f]{40}$' -or
+        !$tagMatch.Success -or !$sourceCommit.StartsWith($tagMatch.Groups[1].Value) -or
+        @($publisherReport.images.PSObject.Properties).Count -ne 23 -or
+        @($publisherReport.sboms.PSObject.Properties).Count -ne 23) {
+        throw 'Publisher report does not describe a clean, complete release for this project and Region.'
+    }
+    $pqcImageProperty = $publisherReport.images.PSObject.Properties['pqc-nginx']
+    if (!$pqcImageProperty -or $pqcImageProperty.Value -isnot [string]) {
+        throw 'Publisher report does not contain the immutable pqc-nginx image reference.'
+    }
+    $pqcImageMatch = [regex]::Match([string]$pqcImageProperty.Value,
+        "\A${ExpectedProjectId}\.dkr\.ecr\.${Region}\.amazonaws\.com/quantumshield/pqc-nginx@(?<digest>sha256:[0-9a-f]{64})\z")
+    if (!$pqcImageMatch.Success) { throw 'Publisher pqc-nginx image does not match the expected ECR project and Region.' }
+    $candidateImageRef = [string]$pqcImageProperty.Value
+    $candidateDigest = $pqcImageMatch.Groups['digest'].Value
 }
 if (!(Test-Path -LiteralPath $KubeconfigPath -PathType Leaf)) { throw 'The specified EKS kubeconfig does not exist.' }
 $KubeconfigPath = (Resolve-Path -LiteralPath $KubeconfigPath).Path
@@ -57,6 +88,12 @@ if ($LASTEXITCODE -ne 0 -or $kubeconfigView.clusters.Count -ne 1 -or
     $kubeconfigView.clusters[0].cluster.server.TrimEnd('/') -cne $cluster.endpoint.TrimEnd('/')) {
     throw 'Selected kubeconfig API endpoint does not match the AWS EKS cluster endpoint.'
 }
+$cniStrictCheckPath = Join-Path $PSScriptRoot 'check-aws-cni-strict.ps1'
+if (!(Test-Path -LiteralPath $cniStrictCheckPath -PathType Leaf)) {
+    throw 'The AWS CNI strict-mode verifier is missing; candidate probes require strict NetworkPolicy enforcement.'
+}
+& $cniStrictCheckPath -ClusterName $ClusterName -Context $Context -Region $Region -ExpectedAccountId $ExpectedProjectId
+if (-not $?) { throw 'Candidate probe requires a passing AWS CNI strict-mode check.' }
 $argocdOutput = & $kubectl.Source -n argocd get application quantumshield-aws -o json
 if ($LASTEXITCODE -ne 0) { throw 'Could not read the AWS Argo CD Application before the runtime probe.' }
 $argocdApplication = $argocdOutput | ConvertFrom-Json
@@ -110,6 +147,126 @@ if ($service.spec.type -cne 'NodePort' -or $servicePort.Count -ne 1 -or
     throw 'Public PQC Service port/type/selector does not match the expected NodePort gateway.'
 }
 
+$probePodName = [string]$pod.metadata.name
+$probePodUid = [string]$pod.metadata.uid
+$probeTarget = "svc/$serviceName"
+$candidatePodCreated = $false
+$candidatePolicyCreated = $false
+$candidatePodCleanupFailed = $false
+$candidatePolicyName = $null
+$candidatePolicyManifestPath = $null
+$candidatePodManifestPath = $null
+$certificatePath = $null
+$stdoutPath = $null
+$stderrPath = $null
+$portForward = $null
+$oldPath = $env:PATH
+$candidateCleanupFailed = $false
+try {
+if ($candidateRelease) {
+    $candidatePodName = 'qshield-pqc-probe-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+    $candidateTemplateSpecJson = $deployment.spec.template.spec | ConvertTo-Json -Depth 40 -Compress
+    $candidatePodSpec = $candidateTemplateSpecJson | ConvertFrom-Json
+    $candidateContainers = @($candidatePodSpec.containers)
+    $candidateNginx = @($candidateContainers | Where-Object { $_.name -ceq 'nginx' })
+    if ($candidateContainers.Count -ne 1 -or $candidateNginx.Count -ne 1 -or
+        @($candidatePodSpec.initContainers).Count -gt 0) {
+        throw 'Live PQC gateway template must contain only one nginx container and no init containers.'
+    }
+    if (@($candidateNginx[0].env).Count -gt 0 -or @($candidateNginx[0].envFrom).Count -gt 0) {
+        throw 'Candidate probe will not copy container environment values; review the gateway template first.'
+    }
+    $candidateNginx[0].image = $candidateImageRef
+    $candidateNginx[0].imagePullPolicy = 'IfNotPresent'
+
+    $candidateLabels = [ordered]@{}
+    if ($deployment.spec.template.metadata.labels) {
+        foreach ($property in $deployment.spec.template.metadata.labels.PSObject.Properties) {
+            $candidateLabels[$property.Name] = [string]$property.Value
+        }
+    }
+    $candidateLabels['app'] = $candidatePodName
+    $candidateLabels['quantumshield.io/pqc-candidate-probe'] = 'true'
+    $wouldMatchPublicService = $true
+    foreach ($selectorProperty in $service.spec.selector.PSObject.Properties) {
+        if (-not $candidateLabels.Contains($selectorProperty.Name) -or
+            $candidateLabels[$selectorProperty.Name] -cne [string]$selectorProperty.Value) {
+            $wouldMatchPublicService = $false
+            break
+        }
+    }
+    if ($wouldMatchPublicService) { throw 'Candidate probe Pod must not be selected by the public NodePort Service.' }
+
+    $requiredVolumes = @($candidatePodSpec.volumes)
+    $hasGatewayConfig = @($requiredVolumes | Where-Object { $_.configMap.name -ceq 'qshield-pqc-nginx-public' }).Count -eq 1
+    $hasGatewayTls = @($requiredVolumes | Where-Object { $_.secret.secretName -ceq 'qshield-pqc-tls' }).Count -eq 1
+    if (!$hasGatewayConfig -or !$hasGatewayTls) {
+        throw 'Live PQC gateway template does not reference the expected ConfigMap and TLS Secret.'
+    }
+
+    $candidatePolicyName = "$candidatePodName-isolate"
+    $candidatePolicyManifest = [ordered]@{
+        apiVersion = 'networking.k8s.io/v1'
+        kind = 'NetworkPolicy'
+        metadata = [ordered]@{
+            name = $candidatePolicyName
+            namespace = $namespace
+        }
+        spec = [ordered]@{
+            podSelector = [ordered]@{
+                matchLabels = [ordered]@{
+                    app = $candidatePodName
+                    'quantumshield.io/pqc-candidate-probe' = 'true'
+                }
+            }
+            policyTypes = @('Ingress', 'Egress')
+        }
+    }
+    $candidatePolicyManifestPath = Join-Path ([IO.Path]::GetTempPath()) ("qshield-pqc-candidate-policy-$([guid]::NewGuid().ToString('N')).json")
+    $candidatePolicyJson = $candidatePolicyManifest | ConvertTo-Json -Depth 12
+    [IO.File]::WriteAllText($candidatePolicyManifestPath, $candidatePolicyJson, [Text.UTF8Encoding]::new($false))
+    $candidatePolicyCreated = $true
+    & $kubectl.Source -n $namespace create -f $candidatePolicyManifestPath | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the isolated EKS candidate NetworkPolicy.' }
+
+    $candidatePodManifest = [ordered]@{
+        apiVersion = 'v1'
+        kind = 'Pod'
+        metadata = [ordered]@{
+            name = $candidatePodName
+            namespace = $namespace
+            labels = $candidateLabels
+        }
+        spec = $candidatePodSpec
+    }
+    $candidatePodManifestPath = Join-Path ([IO.Path]::GetTempPath()) ("qshield-pqc-candidate-$([guid]::NewGuid().ToString('N')).json")
+    $candidatePodJson = $candidatePodManifest | ConvertTo-Json -Depth 40
+    [IO.File]::WriteAllText($candidatePodManifestPath, $candidatePodJson, [Text.UTF8Encoding]::new($false))
+    $candidatePodCreated = $true
+    & $kubectl.Source -n $namespace create -f $candidatePodManifestPath | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the isolated EKS candidate probe Pod.' }
+
+    & $kubectl.Source -n $namespace wait --for=condition=Ready "pod/$candidatePodName" --timeout=300s | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'The isolated EKS candidate probe Pod did not become Ready.' }
+    $candidatePodOutput = & $kubectl.Source -n $namespace get pod $candidatePodName -o json
+    if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the isolated EKS candidate probe Pod.' }
+    $candidatePod = $candidatePodOutput | ConvertFrom-Json
+    $candidateReady = @($candidatePod.status.conditions | Where-Object { $_.type -ceq 'Ready' -and $_.status -ceq 'True' })
+    $candidateStatuses = @($candidatePod.status.containerStatuses | Where-Object { $_.name -ceq 'nginx' -and $_.ready })
+    $candidateImageIdMatch = if ($candidateStatuses.Count -eq 1) {
+        [regex]::Match([string]$candidateStatuses[0].imageID, '(?:@)?(sha256:[0-9a-f]{64})\z')
+    } else { $null }
+    if ($candidatePod.status.phase -cne 'Running' -or $candidateReady.Count -ne 1 -or
+        $candidateStatuses.Count -ne 1 -or !$candidateImageIdMatch.Success -or
+        $candidateImageIdMatch.Groups[1].Value -cne $candidateDigest) {
+        throw 'Candidate probe Pod is not Ready on the exact pqc-nginx digest from the publisher report.'
+    }
+    $probePodName = [string]$candidatePod.metadata.name
+    $probePodUid = [string]$candidatePod.metadata.uid
+    $digestMatch = [regex]::Match($candidateImageRef, '@(sha256:[0-9a-f]{64})\z')
+    $probeTarget = "pod/$candidatePodName"
+}
+
 # Fetch only the public certificate field. The TLS private-key field is never requested.
 $encodedCertificate = & $kubectl.Source -n $namespace get secret qshield-pqc-tls -o 'jsonpath={.data.tls\.crt}'
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($encodedCertificate)) {
@@ -136,14 +293,12 @@ $opensslDirectory = Split-Path -Parent $opensslPath
 $oldPath = $env:PATH
 $env:PATH = "$opensslDirectory;$oldPath"
 
-$portForward = $null
 $stdoutPath = [IO.Path]::GetTempFileName()
 $stderrPath = [IO.Path]::GetTempFileName()
-try {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     try { $listener.Start(); $localPort = [int]$listener.LocalEndpoint.Port } finally { $listener.Stop() }
     $portForward = Start-Process -PassThru -WindowStyle Hidden -FilePath $kubectl.Source `
-        -ArgumentList @('-n', $namespace, 'port-forward', '--address', '127.0.0.1', "svc/$serviceName", "${localPort}:8443") `
+        -ArgumentList @('-n', $namespace, 'port-forward', '--address', '127.0.0.1', $probeTarget, "${localPort}:8443") `
         -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
     $deadline = [DateTimeOffset]::UtcNow.AddSeconds(30)
     $forwardReady = $false
@@ -168,9 +323,11 @@ try {
         $handshake.hybrid_group -cne 'X25519MLKEM768') {
         throw 'TLS probe did not prove certificate verification, hybrid negotiation, and classical-only rejection.'
     }
+    $probeScope = if ($candidateRelease) { 'aws_eks_candidate_image_probe' } else { 'aws_eks_runtime_operator_probe' }
+    $probeTargetKind = if ($candidateRelease) { 'isolated_candidate_pod' } else { 'public_service' }
     $probe = [ordered]@{
         schema = 'quantumshield.pqc-eks-runtime-evidence.v1'
-        scope = 'aws_eks_runtime_operator_probe'
+        scope = $probeScope
         status = 'PASS'
         aws_project_id = $ExpectedProjectId
         region = $Region
@@ -181,10 +338,11 @@ try {
         gitops_commit = $deployedGitopsCommit
         namespace = $namespace
         deployment = $deploymentName
-        pod_name = [string]$pod.metadata.name
-        pod_uid = [string]$pod.metadata.uid
+        pod_name = $probePodName
+        pod_uid = $probePodUid
         gateway_image_digest = $digestMatch.Groups[1].Value
         service = $serviceName
+        probe_target = $probeTargetKind
         handshake = $handshake
         observed_at_utc = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     }
@@ -193,7 +351,8 @@ try {
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes($probeJson + [Environment]::NewLine)
     $stream = [IO.File]::Open($reportFullPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
     try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
-    Write-Output "PASS: EKS gateway image $($digestMatch.Groups[1].Value) verified X25519MLKEM768 and rejected X25519-only."
+    $probeTargetLabel = if ($candidateRelease) { 'isolated candidate Pod' } else { 'public EKS gateway' }
+    Write-Output "PASS: $probeTargetLabel image $($digestMatch.Groups[1].Value) verified X25519MLKEM768 and rejected X25519-only."
     Write-Output "PQC runtime evidence: $reportFullPath"
 } finally {
     $env:PATH = $oldPath
@@ -201,5 +360,47 @@ try {
         $portForward.Refresh()
         if (!$portForward.HasExited) { Stop-Process -Id $portForward.Id -Force -ErrorAction SilentlyContinue }
     }
-    Remove-Item -LiteralPath $certificatePath, $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
+    if ($candidatePodCreated) {
+        $oldPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            & $kubectl.Source -n $namespace delete pod $candidatePodName --ignore-not-found=true --wait=true --timeout=120s | Out-Null
+            $candidateCleanupExit = $LASTEXITCODE
+        } catch {
+            $candidateCleanupExit = 1
+        } finally {
+            $ErrorActionPreference = $oldPreference
+        }
+        if ($candidateCleanupExit -ne 0) {
+            $candidateCleanupFailed = $true
+            $candidatePodCleanupFailed = $true
+        }
+    }
+    if ($candidatePolicyCreated -and !$candidatePodCleanupFailed) {
+        $oldPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            & $kubectl.Source -n $namespace delete networkpolicy $candidatePolicyName --ignore-not-found=true --wait=true --timeout=120s | Out-Null
+            $candidatePolicyCleanupExit = $LASTEXITCODE
+        } catch {
+            $candidatePolicyCleanupExit = 1
+        } finally {
+            $ErrorActionPreference = $oldPreference
+        }
+        if ($candidatePolicyCleanupExit -ne 0) { $candidateCleanupFailed = $true }
+    }
+    if ($candidatePodManifestPath) {
+        Remove-Item -LiteralPath $candidatePodManifestPath -Force -ErrorAction SilentlyContinue
+    }
+    if ($candidatePolicyManifestPath) {
+        Remove-Item -LiteralPath $candidatePolicyManifestPath -Force -ErrorAction SilentlyContinue
+    }
+    $temporaryPaths = @($certificatePath, $stdoutPath, $stderrPath) | Where-Object { $_ }
+    if ($temporaryPaths.Count -gt 0) {
+        Remove-Item -LiteralPath $temporaryPaths -Force -ErrorAction SilentlyContinue
+    }
+    if ($candidateCleanupFailed) {
+        Remove-Item -LiteralPath $reportFullPath -Force -ErrorAction SilentlyContinue
+        throw 'Could not remove all temporary candidate probe resources; evidence was discarded. Any Pod that remains is still covered by the deny-all NetworkPolicy.'
+    }
 }
