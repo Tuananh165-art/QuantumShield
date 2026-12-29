@@ -10,50 +10,51 @@ resources:
   - coredns-upstream-egress.yaml
   - ebs-csi-egress.yaml
   - ebs-csi-node-egress.yaml
+  - github-mcp-egress-proxy.yaml
   - storageclass-gp3.yaml
 images:
   - name: quantumshield/cartservice
     newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/cartservice
-    digest: sha256:152f74c4bedb4d85407790dea147e195a86dbd5c2f96355ddd0e2ce68a2d7ac3
+    digest: sha256:c9756884469801a00da28a5339160ee0133b145007d7befb75712474963778c0
   - name: quantumshield/checkoutservice
     newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/checkoutservice
-    digest: sha256:92d42e298c8a72d131c4bcb10ccf9b9f4acd5c258ae076eda9de4943401fcc25
+    digest: sha256:2199b8fd88e06ec098ba0592895c349b5d013c96d62f6eb426583579cf2791db
   - name: quantumshield/currencyservice
     newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/currencyservice
-    digest: sha256:500ac61c1d31b37f9c0ea8f1d0344f3b493897e832ab14d905ceb1b3f2c02402
+    digest: sha256:f14830f8ef97f98a42280d9a219936fcb71cb2f60da02765c7d159e843ac9f6c
   - name: quantumshield/emailservice
     newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/emailservice
-    digest: sha256:3d6a9062051364b771468466f1d871d6bb3e4e6036bc957a9d5b39870addcee8
+    digest: sha256:603f6c7a44102c7ba270b28ca93b84f6620e0e1f380e6842d44258c085f42d02
   - name: quantumshield/frontend
     newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/frontend
-    digest: sha256:cd8513a8f8b56da30358598095a002affa9e011c7ff9760ded3041c7d13c712e
+    digest: sha256:576217e750697b60fcec6865983548148eb6ece2bb3b295574d905ce2039578b
   - name: quantumshield/paymentservice
     newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/paymentservice
-    digest: sha256:3e942c5ad7004b6fd850e7bb6e4985476175e26e5a9cff11fcfd8a8b090a1022
+    digest: sha256:c2d5e7b015d6b4e1bf5ffdf0ea6a9592fe4264d49034d381d450031eca5b7817
   - name: quantumshield/productcatalogservice
     newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/productcatalogservice
-    digest: sha256:ac4b1bd675c4873e07977e2fac05e965cea9a6d29fb567d3b11872fe80dbee01
+    digest: sha256:009f93621a57acdf8ab391b6866f56adf495122914086da2f71952879b67bd77
   - name: quantumshield/recommendationservice
     newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/recommendationservice
-    digest: sha256:e4b27f8cb46ad4bf401868a71331694d6868fd9e8a11fe39551e811b7b5c7eef
+    digest: sha256:1198a37b8f8ed6d82a4e9652f51282685d79ad60a5458cd5194738ff4897e2dc
   - name: redis
     newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/redis
-    digest: sha256:6570355c58b83bf2b35373efb367e0d9a98c812d5f4d36127412ca517364ce8b
+    digest: sha256:2446e2de938d7b5927965c2191bea5dac01e77ea1856829549ee556160da1d99
   - name: quantumshield/shippingservice
     newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/shippingservice
-    digest: sha256:5b0aa13b6e1a9307aeac91c906150d5e75b5bd6fbcb6f6a4f1ce6d7b5a98e438
+    digest: sha256:aab15613407ac7ff455453aa2dc7e18a8945a8377435c034b87b091019bf559a
   - name: quantumshield/ai-agent-orchestrator
     newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/ai-agent-orchestrator
-    digest: sha256:b76923e4ba1f5bcb44304d6a26c2fa56486df57a4d9c8a7c04f3b04c73b9339f
+    digest: sha256:0f2c3d88458ca4aa0914dbd8db5ec2da4bb7d5ba263c3f4219f5e53b49414339
   - name: quantumshield/pqc-nginx
     newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/pqc-nginx
-    digest: sha256:e1bd2b2f7bff0351509f44b98377ce8f3cbf64a1d88b4bfdacbad9a3e59a47e9
+    digest: sha256:754f696c57bd6936e3808cb44fed085f65fda9992f0d5903fb503f0670983452
   - name: grafana/grafana
     newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/grafana
-    digest: sha256:59af23603fbb206d43dd9e3073238329b65e858195ffa4ba5e2a0142c6d350d9
+    digest: sha256:e852f23c5bffe79cbcd8f2cbe04fa5317c40f80706130fdfdc90c63296203d73
   - name: prometheus
     newName: 310649434686.dkr.ecr.ap-southeast-2.amazonaws.com/quantumshield/prometheus
-    digest: sha256:aa195f68960331b977c703c3731191b4d72c1e7934386ae81fdab1a1c1e0ef9d
+    digest: sha256:adb0c56873487a579aa835f7e1e209e6a66f5abbc31f77cad4bbba064ca54aa9
 patches:
   - target:
       group: apps
@@ -232,7 +233,7 @@ patches:
               - name: server
                 env:
                   - name: HTTPS_PROXY
-                    value: http://REPLACE_WITH_GITHUB_EGRESS_PROXY_PRIVATE_IP:3128
+                    value: http://10.42.0.254:3128
   - target:
       group: apps
       version: v1
