@@ -168,12 +168,17 @@ if ($candidateRelease) {
     $candidateTemplateSpecJson = $deployment.spec.template.spec | ConvertTo-Json -Depth 40 -Compress
     $candidatePodSpec = $candidateTemplateSpecJson | ConvertFrom-Json
     $candidateContainers = @($candidatePodSpec.containers)
+    # Windows PowerShell 5.1 counts @($null) as one item. Kubernetes omits
+    # initContainers when the template has none, so filter null before counting.
+    $candidateInitContainers = @($candidatePodSpec.initContainers | Where-Object { $null -ne $_ })
     $candidateNginx = @($candidateContainers | Where-Object { $_.name -ceq 'nginx' })
     if ($candidateContainers.Count -ne 1 -or $candidateNginx.Count -ne 1 -or
-        @($candidatePodSpec.initContainers).Count -gt 0) {
+        $candidateInitContainers.Count -gt 0) {
         throw 'Live PQC gateway template must contain only one nginx container and no init containers.'
     }
-    if (@($candidateNginx[0].env).Count -gt 0 -or @($candidateNginx[0].envFrom).Count -gt 0) {
+    $candidateEnv = @($candidateNginx[0].env | Where-Object { $null -ne $_ })
+    $candidateEnvFrom = @($candidateNginx[0].envFrom | Where-Object { $null -ne $_ })
+    if ($candidateEnv.Count -gt 0 -or $candidateEnvFrom.Count -gt 0) {
         throw 'Candidate probe will not copy container environment values; review the gateway template first.'
     }
     $candidateNginx[0].image = $candidateImageRef
