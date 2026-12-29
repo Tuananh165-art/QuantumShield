@@ -11,6 +11,59 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Write-QsCandidatePodDiagnostics([string] $KubectlPath, [string] $Namespace, [string] $PodName) {
+    $oldPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $podOutput = @(& $KubectlPath -n $Namespace get pod $PodName -o json 2>$null)
+        $podExitCode = $LASTEXITCODE
+        if ($podExitCode -eq 0 -and $podOutput.Count -gt 0) {
+            $diagnosticPod = ($podOutput -join [Environment]::NewLine) | ConvertFrom-Json
+            Write-Output "Candidate Pod phase: $($diagnosticPod.status.phase)"
+            foreach ($containerStatus in @($diagnosticPod.status.containerStatuses | Where-Object { $_ })) {
+                $stateText = 'unknown'
+                if ($containerStatus.state.waiting) { $stateText = "waiting/$($containerStatus.state.waiting.reason)" }
+                elseif ($containerStatus.state.terminated) { $stateText = "terminated/$($containerStatus.state.terminated.reason)/exit=$($containerStatus.state.terminated.exitCode)" }
+                elseif ($containerStatus.state.running) { $stateText = 'running' }
+                $lastText = 'none'
+                if ($containerStatus.lastState.terminated) {
+                    $lastText = "$($containerStatus.lastState.terminated.reason)/exit=$($containerStatus.lastState.terminated.exitCode)"
+                }
+                Write-Output "Container $($containerStatus.name): ready=$($containerStatus.ready), restarts=$($containerStatus.restartCount), state=$stateText, last=$lastText"
+            }
+            foreach ($condition in @($diagnosticPod.status.conditions | Where-Object { $_ -and $_.status -ne 'True' })) {
+                Write-Output "Condition $($condition.type): status=$($condition.status), reason=$($condition.reason), message=$($condition.message)"
+            }
+        } else {
+            Write-Output 'Candidate Pod status is no longer available.'
+        }
+
+        $eventOutput = @(& $KubectlPath -n $Namespace get events --field-selector "involvedObject.name=$PodName" -o json 2>$null)
+        $eventExitCode = $LASTEXITCODE
+        if ($eventExitCode -eq 0 -and $eventOutput.Count -gt 0) {
+            $eventList = ($eventOutput -join [Environment]::NewLine) | ConvertFrom-Json
+            foreach ($event in @($eventList.items | Sort-Object { $_.metadata.creationTimestamp })) {
+                Write-Output "Event $($event.type)/$($event.reason): $($event.message)"
+            }
+        }
+
+        $logOutput = @(& $KubectlPath -n $Namespace logs "pod/$PodName" -c nginx --previous --tail=60 --timestamps 2>&1)
+        $logExitCode = $LASTEXITCODE
+        if ($logExitCode -ne 0) {
+            $logOutput = @(& $KubectlPath -n $Namespace logs "pod/$PodName" -c nginx --tail=60 --timestamps 2>&1)
+        }
+        if ($logOutput.Count -gt 0) {
+            Write-Output 'Last nginx container log lines (up to 60):'
+            $logOutput
+        }
+    } catch {
+        Write-Output 'Could not collect all candidate Pod diagnostics.'
+    } finally {
+        $ErrorActionPreference = $oldPreference
+    }
+}
+
 if ($Region -cne 'ap-southeast-2' -or $ExpectedProjectId -cne '310649434686' -or
     $ClusterName -cne 'quantumshield' -or $Context -cne 'quantumshield-eks-quantumshield') {
     throw 'This runtime probe is pinned to the QuantumShield project, selected Region, and EKS cluster.'
@@ -251,8 +304,19 @@ if ($candidateRelease) {
     & $kubectl.Source -n $namespace create -f $candidatePodManifestPath | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the isolated EKS candidate probe Pod.' }
 
-    & $kubectl.Source -n $namespace wait --for=condition=Ready "pod/$candidatePodName" --timeout=300s | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'The isolated EKS candidate probe Pod did not become Ready.' }
+    $oldPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $waitOutput = @(& $kubectl.Source -n $namespace wait --for=condition=Ready "pod/$candidatePodName" --timeout=120s 2>&1)
+        $waitExitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $oldPreference
+    }
+    if ($waitExitCode -ne 0) {
+        if ($waitOutput.Count -gt 0) { Write-Output ($waitOutput -join [Environment]::NewLine) }
+        Write-QsCandidatePodDiagnostics $kubectl.Source $namespace $candidatePodName
+        throw 'The isolated EKS candidate probe Pod did not become Ready.'
+    }
     $candidatePodOutput = & $kubectl.Source -n $namespace get pod $candidatePodName -o json
     if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the isolated EKS candidate probe Pod.' }
     $candidatePod = $candidatePodOutput | ConvertFrom-Json
